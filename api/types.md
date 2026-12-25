@@ -19,11 +19,11 @@ import type {
   VioEvent,
   VioEventType,
   BatchOperation,
-} from '@atrotos/vio'
+} from '@elicondigital/vio'
 
-import type { VioApp } from '@atrotos/vio'
-import type { VioForm } from '@atrotos/vio'
-import type { RouteMatch } from '@atrotos/vio'
+import type { VioApp } from '@elicondigital/vio'
+import type { VioForm } from '@elicondigital/vio'
+import type { RouteMatch } from '@elicondigital/vio'
 ```
 
 ---
