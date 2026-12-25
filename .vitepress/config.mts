@@ -69,6 +69,7 @@ export default defineConfig({
     },
     footer: {
       message: 'Released under the MIT License.',
+      copyright: 'An <a href="https://elicon.io">Elicon</a> Contraption',
     },
   },
 })
