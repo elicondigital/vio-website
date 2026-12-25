@@ -1,6 +1,6 @@
 # Setup
 
-This page walks through installing `vio-devtools` and connecting it to your Vio application.
+Devtools has two sides: your app connects from the browser, and a local server passes requests from the AI agent.
 
 ## Installation
 
@@ -8,70 +8,52 @@ This page walks through installing `vio-devtools` and connecting it to your Vio 
 npm install @elicondigital/vio-devtools
 ```
 
-## Browser-Side Setup
+## Browser-side setup
 
-In your application entry point, import `connectDevtools` from the client subpath and pass your Vio app instance:
+Call `connectDevtools` with your app, in development only:
 
 ```ts
 import { createApp } from '@elicondigital/vio'
 import { connectDevtools } from '@elicondigital/vio-devtools/client'
 
 const app = createApp({
-  // your app config
+  root: '#app'
+  // routes, store...
 })
+app.mount()
 
-// Connect devtools (only in development)
 if (import.meta.env.DEV) {
   connectDevtools(app)
 }
 ```
 
+`import.meta.env.DEV` is provided by Vite. With another bundler, use its own development check.
+
 ### Options
 
-`connectDevtools` accepts an optional second argument:
-
 ```ts
-connectDevtools(app, {
-  port: 3100,              // WebSocket port (default: 3100)
-  onError: (err) => {      // Custom error handler
-    console.warn('Devtools connection failed:', err)
-  }
-})
+connectDevtools(app, { port: 4200, token: 'my-token' })
 ```
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `port` | `number` | `3100` | Port the WebSocket bridge listens on |
-| `onError` | `(err: Event) => void` | Console warning | Called when the WebSocket connection fails |
+| `port` | `number` | `3100` | WebSocket port of the server |
+| `token` | `string` | None | Must match `VIO_DEVTOOLS_TOKEN` when the server sets one |
+| `reconnect` | `boolean` | `true` | Reconnect when the server restarts |
+| `onError` | `(err: Event) => void` | Console warning | Called when the connection fails |
 
-The function returns a `DevtoolsConnection` object:
+It returns a connection you can close with `disconnect()`. The current socket is available as `ws`.
 
-```ts
-interface DevtoolsConnection {
-  disconnect(): void   // Close the WebSocket connection
-  readonly ws: WebSocket   // The underlying WebSocket instance
-}
-```
+## Server-side setup
 
-### Disconnecting
+### With an MCP client
 
-To cleanly shut down the devtools connection:
-
-```ts
-const devtools = connectDevtools(app)
-
-// Later, when you want to disconnect
-devtools.disconnect()
-```
-
-## Server-Side: MCP Configuration
-
-The MCP server runs as a Node.js process and communicates with your AI agent over stdio. Configure it in your project's `.mcp.json` file:
+Add the server to your project's `.mcp.json`. Your client starts it for you:
 
 ```json
 {
   "mcpServers": {
-    "@elicondigital/vio-devtools": {
+    "vio-devtools": {
       "command": "node",
       "args": ["./node_modules/@elicondigital/vio-devtools/dist/cli.js"]
     }
@@ -79,14 +61,31 @@ The MCP server runs as a Node.js process and communicates with your AI agent ove
 }
 ```
 
-### Custom Port
+### With the CLI
 
-To use a port other than the default 3100, set the `VIO_DEVTOOLS_PORT` environment variable:
+Start the server yourself and leave it running:
+
+```bash
+npx vio serve
+```
+
+See [CLI](./cli) for the commands.
+
+## Environment variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `VIO_DEVTOOLS_PORT` | `3100` | WebSocket port the app connects to |
+| `VIO_DEVTOOLS_CONTROL_PORT` | WebSocket port + 1 | Control port the CLI uses |
+| `VIO_DEVTOOLS_TOKEN` | None | Requires this token from the app and the CLI |
+| `VIO_DEVTOOLS_ORIGINS` | None | Extra page origins to allow, separated by commas |
+
+Set them under `env` in `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "@elicondigital/vio-devtools": {
+    "vio-devtools": {
       "command": "node",
       "args": ["./node_modules/@elicondigital/vio-devtools/dist/cli.js"],
       "env": {
@@ -97,44 +96,26 @@ To use a port other than the default 3100, set the `VIO_DEVTOOLS_PORT` environme
 }
 ```
 
-Make sure the port matches between the MCP server config and the `connectDevtools` call in your browser code:
+Then pass the same port in the browser: `connectDevtools(app, { port: 4200 })`.
 
-```ts
-connectDevtools(app, { port: 4200 })
+Pages on `localhost`, `127.0.0.1` and `[::1]` are always allowed. If your dev server uses another host, add its full origin, such as `https://dev.example.com`.
+
+## Checking the connection
+
+```bash
+npx vio status
 ```
 
-## Verifying the Connection
-
-Once both sides are running, you should see the following in the MCP server's stderr output:
-
-```
-[vio-devtools] WebSocket server listening on port 3100
-[vio-devtools] MCP server connected via stdio
-```
-
-If the browser client cannot reach the WebSocket server, you will see a warning in the browser console:
-
-```
-[vio-devtools] WebSocket error — is the devtools server running?
-```
+This prints `connected:` with the page's URL and title, or `no app connected`. The order you start things in doesn't matter: the page keeps trying to reconnect.
 
 ### Troubleshooting
 
-| Symptom | Cause | Fix |
-|---------|-------|-----|
-| "No Vio app connected" error from MCP tool | Browser client has not connected | Make sure your app is running and `connectDevtools(app)` has been called |
-| WebSocket error in browser console | MCP server is not running | Start the MCP server (your AI client should do this automatically via `.mcp.json`) |
-| Timeout errors from MCP tools | App is not responding within 5 seconds | Check that the app is not frozen or blocked; the bridge enforces a 5-second timeout |
-| Port conflict | Another process is using port 3100 | Set a different port via `VIO_DEVTOOLS_PORT` and the `port` option |
-
-## Connection Flow
-
-The startup order matters:
-
-1. **Start the MCP server** -- your AI client reads `.mcp.json` and launches the Node.js process, which starts the WebSocket bridge on port 3100
-2. **Start your Vio app** -- the browser loads your app and `connectDevtools` opens a WebSocket connection to the bridge
-3. **Use MCP tools** -- the AI agent can now call any of the 11 devtools tools
-
-::: tip
-The MCP server must be running before the browser client connects. If the browser client starts first, it will fail to connect and log a warning. Simply reload the page once the server is ready.
-:::
+| Symptom | Fix |
+|---------|-----|
+| `No Vio app connected` | Open the app and check that it calls `connectDevtools(app)` |
+| `E_NO_SERVER` from the CLI | Run `npx vio serve`, or start your MCP client |
+| WebSocket error in the browser console | Start the server, and check that both sides use the same port and token |
+| Page never connects from a custom host | Add its origin to `VIO_DEVTOOLS_ORIGINS` |
+| `another page took over` in the console | Another tab is connected. Close it, or reload this one to take over |
+| Timeouts | The app didn't answer within 5 seconds. Check that the page isn't frozen |
+| Port already in use | Set `VIO_DEVTOOLS_PORT`, and `port` in `connectDevtools` |

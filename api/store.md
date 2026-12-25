@@ -20,6 +20,10 @@ class Store {
   getState(): Record<string, unknown>
   dispatch(action: string, payload?: unknown): void
   subscribe(cb: StoreSubscriber): () => void
+  hasAction(action: string): boolean
+  actionNames(): string[]
+  replace(state: Record<string, unknown>): void
+  readonly meta: Record<string, ActionMeta>
 }
 ```
 
@@ -40,6 +44,8 @@ new Store(config: StoreConfig, bus: EventBus)
 interface StoreConfig {
   state: Record<string, unknown>
   actions: Record<string, StoreAction>
+  meta?: Record<string, ActionMeta>
+  freeze?: boolean
 }
 
 interface StoreAction {
@@ -51,12 +57,32 @@ interface StoreAction {
 |----------|------|-------------|
 | `state` | `Record<string, unknown>` | Initial state object |
 | `actions` | `Record<string, StoreAction>` | Map of action name to handler function. Each handler receives the current state and an optional payload, and must return the new state. |
+| `meta` | `Record<string, ActionMeta>` | Descriptions of actions for agents. See [below](#meta) |
+| `freeze` | `boolean` | Freeze state so changing it in place throws. Default `true` |
+
+### Describing actions with `meta` {#meta}
+
+```ts
+interface ActionMeta {
+  doc?: string
+  params?: string
+  confirm?: boolean
+}
+```
+
+| Property | Description |
+|----------|-------------|
+| `doc` | One line saying what the action does |
+| `params` | Shape of the payload, such as `text:string` |
+| `confirm` | `app.invoke()` refuses to run the action without `{ confirm: true }` |
+
+`app.manifest()` shows these to agents. See the [Agent API guide](/guide/agent-api#describing-store-actions).
 
 ## Methods
 
 ### getState()
 
-Returns a shallow copy of the current store state.
+Returns a shallow copy of the current store state. Nested values are frozen unless `freeze` is `false`.
 
 ```ts
 getState(): Record<string, unknown>
@@ -69,7 +95,7 @@ console.log(state.count) // 0
 
 ### dispatch(action, payload?)
 
-Dispatches a named action to mutate the store state. The action handler is called with the current state and the payload, and its return value becomes the new state.
+Runs a named action. The handler is called with the current state and the payload, and its return value becomes the new state.
 
 After a dispatch:
 1. A `store:change` event is emitted on the event bus with `action`, `payload`, `prev`, and `next` in the payload.
@@ -90,7 +116,7 @@ store.dispatch('addTodo', { text: 'Learn Vio' })
 ```
 
 ::: warning
-Throws `Error` if the action name does not match any registered action.
+Throws if the action doesn't exist, if it changes the state in place (`E_MUTATION`), or if it doesn't return an object (`E_ACTION_RESULT`).
 :::
 
 ### subscribe(cb)
@@ -123,6 +149,18 @@ const unsubscribe = store.subscribe((newState, prevState) => {
 unsubscribe()
 ```
 
+### hasAction(action)
+
+Returns whether an action with that name exists.
+
+### actionNames()
+
+Returns the names of all actions.
+
+### replace(state)
+
+Replaces the whole state and notifies subscribers. The `store:change` event has the action name `@replace`. Vio uses it to restore state when a [batch](/guide/batch-operations#when-something-fails) fails.
+
 ## Events Emitted
 
 The store emits the following event on the event bus after every dispatch:
@@ -138,12 +176,12 @@ import { createApp, defineComponent } from '@elicondigital/vio'
 
 const Counter = defineComponent({
   name: 'Counter',
-  render: (state, store) => ({
+  render: (_state, ctx) => ({
     tag: 'div',
     children: [
-      { tag: 'p', children: [`Global count: ${store?.count}`] },
-      { tag: 'button', props: { id: 'inc' }, children: ['+'] },
-      { tag: 'button', props: { id: 'dec' }, children: ['-'] }
+      { tag: 'p', children: [`Global count: ${ctx.store.count}`] },
+      { tag: 'button', props: { onClick: () => ctx.dispatch('increment') }, children: ['+'] },
+      { tag: 'button', props: { onClick: () => ctx.dispatch('decrement') }, children: ['-'] }
     ]
   })
 })

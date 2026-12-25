@@ -91,6 +91,8 @@ Wildcard handlers are called in addition to type-specific handlers, not instead 
 
 Emits an event to all handlers registered for the given type, plus any wildcard (`'*'`) handlers. The event is also added to the history buffer.
 
+If a handler throws, the others still run. The error is logged to the console and added to the history as `listener:error`.
+
 ```ts
 emit(type: string, payload?: Record<string, unknown>): void
 ```
@@ -110,7 +112,8 @@ The emitted event object has this shape:
 {
   type: 'user:click',
   payload: { target: 'submit-button' },
-  timestamp: 1709000000000 // Date.now()
+  timestamp: 1709000000000, // Date.now()
+  seq: 1                    // increases by 1 with each event
 }
 ```
 
@@ -153,16 +156,20 @@ Vio's core modules emit these events automatically:
 
 | Event Type | Source | Payload |
 |------------|--------|---------|
-| `state:change` | Renderer | `{ instanceId, key, value, prev }` |
+| `state:change` | Renderer | `{ component, id, prev, next }` |
 | `store:change` | Store | `{ action, payload, prev, next }` |
-| `component:mount` | Renderer | `{ instanceId, name }` |
-| `component:update` | Renderer | `{ instanceId, name }` |
-| `component:unmount` | Renderer | `{ instanceId, name }` |
+| `component:mount` | Renderer | `{ name, id, state }` |
+| `component:unmount` | Renderer | `{ name, id }` |
+| `component:error` | Renderer | `{ id, name, phase, message }`, plus `handled: true` when a boundary caught it |
+| `security:blocked` | Renderer | `{ reason, tag, ... }` |
 | `route:before` | Router | `{ from, to }` |
 | `route:change` | Router | `{ from, to, params }` |
 | `route:after` | Router | `{ path, params }` |
+| `route:notfound` | App | `{ path }` |
 | `batch:start` | App | `{ operations }` |
-| `batch:end` | App | `{ operations }` |
+| `batch:end` | App | `{ operations }`, plus `error` on failure |
+| `app:destroy` | App | `{}` |
+| `listener:error` | EventBus | `{ event, message }` (history only) |
 
 You can also emit and listen for any custom event type.
 

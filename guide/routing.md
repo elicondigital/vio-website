@@ -34,7 +34,7 @@ const app = createApp({
 app.mount()
 ```
 
-Routes are matched in order. The first route whose pattern matches the current path wins. If no route matches, `navigate` returns `null` and the page stays on the current route.
+Routes are matched in order. The first route whose pattern matches the current path wins. If no route matches, the page is cleared, `route:notfound` is emitted and `app.navigate()` returns `false`. Add a [catch-all route](#wildcard-catch-all-route) to show a 404 page instead.
 
 ### Route Interface
 
@@ -42,7 +42,7 @@ Routes are matched in order. The first route whose pattern matches the current p
 interface Route {
   path: string
   component: ComponentDef
-  guard?: (storeState: Record<string, unknown>) => boolean
+  guard?: (store: Record<string, unknown>) => boolean | string
 }
 ```
 
@@ -64,18 +64,17 @@ Hash-based routing works with static file hosts (GitHub Pages, S3, Netlify) with
 
 ## Route Parameters
 
-Use the `:param` syntax to define dynamic segments. Parameters are extracted and made available on the route match.
+Use the `:param` syntax for parts of the path that vary. The component reads them from `ctx.route`:
 
 ```typescript
 const UserProfile = defineComponent({
   name: 'UserProfile',
-  state: {},
-  render(state) {
+  render(_state, ctx) {
     return {
       tag: 'div',
       children: [
         { tag: 'h1', children: ['User Profile'] },
-        { tag: 'p', children: [`User ID: ${state.userId ?? 'unknown'}`] }
+        { tag: 'p', children: [`User ID: ${ctx.route.params.id}`] }
       ]
     }
   }
@@ -88,35 +87,13 @@ const routes = [
 ]
 ```
 
-When navigating to `/users/42`, the router produces a `RouteMatch` with:
+At `/users/42`, `ctx.route` is:
 
 ```typescript
-{
-  component: UserProfile,
-  params: { id: '42' },
-  path: '/users/42',
-  query: {}
-}
+{ path: '/users/42', params: { id: '42' }, query: {} }
 ```
 
-Multiple parameters work the same way. Navigating to `/posts/tech/my-article` produces:
-
-```typescript
-{
-  params: { category: 'tech', slug: 'my-article' }
-}
-```
-
-### RouteMatch Interface
-
-```typescript
-interface RouteMatch {
-  component: ComponentDef
-  params: Record<string, string>
-  path: string
-  query: Record<string, string>
-}
-```
+Any component can read `ctx.route`, not only the route's own. The route's component also gets `params` and `query` as props. Outside components, use `app.getRoute()`.
 
 ::: warning
 Route parameters are always strings. If you need a number, parse it yourself: `Number(params.id)`.
@@ -124,13 +101,11 @@ Route parameters are always strings. If you need a number, parse it yourself: `N
 
 ## Query Strings
 
-Query strings are parsed automatically from the URL and included in the route match.
+Query strings are parsed into `ctx.route.query`:
 
 ```
 #/search?q=vio&page=2
 ```
-
-Produces:
 
 ```typescript
 {
@@ -140,11 +115,25 @@ Produces:
 }
 ```
 
-Both keys and values are `decodeURIComponent`-decoded. Query parameters are always strings, like route params.
+Keys and values are URL-decoded, and `+` becomes a space. Query parameters are always strings, like route params.
+
+## Moving Between Routes
+
+When the next route uses a different component, the old one is unmounted and the new one mounted.
+
+When it uses the **same** component, such as going from `/users/1` to `/users/2`, the component stays mounted and keeps its local state. It renders again with the new route. `onMount` doesn't run again, so load data for a new `id` in response to `route:after`, or keep it in the store.
 
 ## Route Guards
 
-Guards are functions that control access to a route. A guard receives the current **store state** and returns `true` to allow navigation or `false` to deny it.
+Guards are functions that control access to a route. A guard receives the current **store state** and returns one of:
+
+| Return value | Result |
+|--------------|--------|
+| `true` | The route is allowed |
+| `false` | The route is skipped, and the next matching route is tried |
+| A path, such as `'/login'` | Redirect there |
+
+Only `true` allows the route. A value that is merely truthy, such as a user object, doesn't.
 
 ```typescript
 const store = {
@@ -168,12 +157,12 @@ const routes = [
   {
     path: '/dashboard',
     component: Dashboard,
-    guard: (storeState) => storeState.user !== null
+    guard: (store) => store.user !== null || '/login'
   },
   {
     path: '/admin',
     component: AdminPanel,
-    guard: (storeState) => storeState.isAdmin === true
+    guard: (store) => store.isAdmin === true
   }
 ]
 
@@ -181,10 +170,12 @@ const app = createApp({ root: '#app', store, routes })
 app.mount()
 ```
 
-When a guard returns `false`, the router skips that route and continues checking subsequent routes. If no route matches (all guards fail and no unguarded fallback exists), navigation produces `null`.
+Visitors who aren't logged in are sent from `/dashboard` to `/login`. `/admin` is skipped for anyone who isn't an admin, so they see your catch-all route, if you have one.
 
-::: tip
-Guards require a store to be configured. If no store is provided to `createApp`, guard functions are not evaluated and the route matches based on path alone.
+Guards run when navigating, not when the store changes. After logging someone out, call `app.navigate()` yourself. Without a store, guards receive `{}`.
+
+::: warning
+Guards control what the page shows. Always check permissions on your server too.
 :::
 
 ### Wildcard Catch-All Route
@@ -225,12 +216,7 @@ app.navigate('/users/42')
 app.navigate('/search?q=vio')
 ```
 
-`navigate` does two things:
-
-1. Updates `window.location.hash` to `#/path`
-2. Resolves the route and mounts the matched component
-
-The previous component is automatically unmounted and the new one is mounted in its place.
+This shows the matching component and updates the URL hash. It returns `true`, or `false` if no route matched. In a component, link with `href: '#/about'`.
 
 ::: warning
 If no routes are configured, calling `app.navigate()` throws an error: `"No routes configured"`.
@@ -238,7 +224,7 @@ If no routes are configured, calling `app.navigate()` throws an error: `"No rout
 
 ## Route Events
 
-Every navigation emits three events on the event bus, in order:
+Every successful navigation emits three events on the event bus, in order. All of them are emitted before the new component mounts:
 
 ### `route:before`
 
@@ -253,7 +239,7 @@ app.on('route:before', (event) => {
 
 ### `route:change`
 
-Emitted after the route has been resolved and the new component is about to mount.
+Emitted when the current route has changed.
 
 ```typescript
 app.on('route:change', (event) => {
@@ -265,7 +251,7 @@ app.on('route:change', (event) => {
 
 ### `route:after`
 
-Emitted after the navigation is complete.
+Emitted last, with the final path.
 
 ```typescript
 app.on('route:after', (event) => {
@@ -274,7 +260,15 @@ app.on('route:after', (event) => {
 })
 ```
 
-All event handlers receive a `VioEvent` object with `type`, `payload`, and `timestamp`.
+### `route:notfound`
+
+Emitted instead of the others when no route matches.
+
+```typescript
+app.on('route:notfound', (event) => {
+  console.log('No route for:', event.payload.path)
+})
+```
 
 ## Complete Example
 
@@ -287,12 +281,12 @@ import { createApp, defineComponent } from '@elicondigital/vio'
 
 const LoginPage = defineComponent({
   name: 'LoginPage',
-  render() {
+  render(_state, ctx) {
     return {
       tag: 'div',
       children: [
         { tag: 'h1', children: ['Login'] },
-        { tag: 'button', children: ['Sign In'] }
+        { tag: 'button', props: { onClick: () => ctx.dispatch('login', { name: 'Alice' }) }, children: ['Sign In'] }
       ]
     }
   }
@@ -300,8 +294,8 @@ const LoginPage = defineComponent({
 
 const Dashboard = defineComponent({
   name: 'Dashboard',
-  render(state, storeState) {
-    const user = storeState?.user as { name: string } | null
+  render(_state, ctx) {
+    const user = ctx.store.user as { name: string } | null
     return {
       tag: 'div',
       children: [
@@ -337,18 +331,14 @@ const NotFound = defineComponent({
 const store = {
   state: { user: null },
   actions: {
-    login(state, user) {
-      return { ...state, user }
-    },
-    logout(state) {
-      return { ...state, user: null }
-    }
+    login: (state: Record<string, unknown>, user: unknown) => ({ ...state, user }),
+    logout: (state: Record<string, unknown>) => ({ ...state, user: null })
   }
 }
 
 // --- Routes ---
 
-const isLoggedIn = (storeState) => storeState.user !== null
+const isLoggedIn = (store: Record<string, unknown>) => store.user !== null || '/'
 
 const routes = [
   { path: '/', component: LoginPage },
@@ -366,9 +356,10 @@ app.on('route:change', (event) => {
   console.log(`Navigated: ${event.payload.from} → ${event.payload.to}`)
 })
 
-app.mount()
+// Go to the dashboard after login
+app.on('store:change', (event) => {
+  if (event.payload.action === 'login') app.navigate('/dashboard')
+})
 
-// Simulate login, then navigate
-app.dispatch('login', { name: 'Alice' })
-app.navigate('/dashboard')
+app.mount()
 ```

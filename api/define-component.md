@@ -13,11 +13,13 @@ import { defineComponent } from '@elicondigital/vio'
 ```ts
 function defineComponent(def: {
   name: string
+  doc?: string
   state?: Record<string, unknown>
   render: RenderFunction
   onMount?: (ctx: ComponentContext) => void | (() => void)
   onUpdate?: (ctx: ComponentContext, prevState: Record<string, unknown>) => void
   onUnmount?: (ctx: ComponentContext) => void
+  onError?: (error: Error, ctx: ComponentContext) => VioNodeDescriptor | null
 }): ComponentDef
 ```
 
@@ -27,12 +29,14 @@ The function accepts a single configuration object with the following properties
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `name` | `string` | Yes | Unique name for the component |
+| `name` | `string` | Yes | Name for the component, used in its instance ID |
+| `doc` | `string` | No | Note for agents, shown in `app.manifest()` while the component is mounted |
 | `state` | `Record<string, unknown>` | No | Initial state object (defaults to `{}`) |
-| `render` | [`RenderFunction`](#renderfunction) | Yes | Pure function that returns a virtual node descriptor |
+| `render` | [`RenderFunction`](#renderfunction) | Yes | Pure function that returns a node descriptor, or `null` to show nothing |
 | `onMount` | `(ctx: ComponentContext) => void \| (() => void)` | No | Called when the component is mounted to the DOM. May return a cleanup function. |
-| `onUpdate` | `(ctx: ComponentContext, prevState: Record<string, unknown>) => void` | No | Called after the component state changes and the DOM is updated |
-| `onUnmount` | `(ctx: ComponentContext) => void` | No | Called when the component is removed from the DOM |
+| `onUpdate` | `(ctx: ComponentContext, prevState: Record<string, unknown>) => void` | No | Called after `setState` has updated the DOM |
+| `onUnmount` | `(ctx: ComponentContext) => void` | No | Called just before the component is removed from the DOM |
+| `onError` | `(error: Error, ctx: ComponentContext) => VioNodeDescriptor \| null` | No | [Error boundary](#onerror): returns fallback UI when this component or one inside it fails to render |
 
 ## Return Type
 
@@ -43,21 +47,25 @@ Returns a [`ComponentDef`](./types#componentdef) object.
 ```ts
 type RenderFunction = (
   state: Record<string, unknown>,
-  store?: Record<string, unknown>
-) => VioNodeDescriptor
+  ctx: ComponentContext
+) => VioNodeDescriptor | null
 ```
 
-The render function receives the component's local state and, optionally, the global store state. It must return a [`VioNodeDescriptor`](./types#vionodedescriptor).
+The render function receives the component's local state and its [context](#componentcontext), which holds the props, store, route and update functions. It returns a [`VioNodeDescriptor`](./types#vionodedescriptor), or `null` to show nothing.
 
 ```ts
 const Counter = defineComponent({
   name: 'Counter',
   state: { count: 0 },
-  render: (state) => ({
+  render: (state, ctx) => ({
     tag: 'div',
     children: [
       { tag: 'span', children: [`Count: ${state.count}`] },
-      { tag: 'button', props: { id: 'inc' }, children: ['+'] }
+      {
+        tag: 'button',
+        props: { onClick: () => ctx.setState({ count: (state.count as number) + 1 }) },
+        children: ['+']
+      }
     ]
   })
 })
@@ -65,20 +73,32 @@ const Counter = defineComponent({
 
 ## ComponentContext Interface {#componentcontext}
 
-The lifecycle hooks (`onMount`, `onUpdate`, `onUnmount`) receive a `ComponentContext` object that provides methods to interact with the component.
+`render` and the lifecycle hooks receive a `ComponentContext`:
 
 ```ts
 interface ComponentContext {
+  readonly id: string
+  readonly props: Record<string, unknown>
+  readonly store: Record<string, unknown>
+  readonly route: RouteInfo
   setState: (partial: Record<string, unknown>) => void
   getState: () => Record<string, unknown>
+  dispatch: (action: string, payload?: unknown) => void
   emit: (event: string, payload?: unknown) => void
-  getRef: (name: string) => HTMLElement | null
+  getRef: (name: string) => Element | null
 }
 ```
 
+| Property | Description |
+|----------|-------------|
+| `id` | This instance's ID |
+| `props` | Props from the parent. Route components get `{ params, query }` |
+| `store` | The store's state, or `{}` without a store |
+| `route` | The current [`RouteInfo`](./types#routeinfo) |
+
 ### setState(partial)
 
-Merges a partial state into the component's current state and triggers a re-render.
+Merges a partial state into the component's current state and renders the component again. Don't call it while rendering.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -103,9 +123,21 @@ onUpdate: (ctx, prevState) => {
 }
 ```
 
+### dispatch(action, payload?)
+
+Runs a [store action](./store). Throws `E_NO_STORE` if the app has no store.
+
+```ts
+render: (_state, ctx) => ({
+  tag: 'button',
+  props: { onClick: () => ctx.dispatch('increment') },
+  children: ['+']
+})
+```
+
 ### emit(event, payload?)
 
-Emits an event on the application's event bus.
+Emits an event on the application's event bus. The instance ID is added to the payload as `component`.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -120,7 +152,7 @@ onMount: (ctx) => {
 
 ### getRef(name)
 
-Returns a DOM element by its `ref` prop name, or `null` if not found.
+Returns the element this component rendered with that `ref` prop, or `null` if it isn't on the page.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -128,8 +160,8 @@ Returns a DOM element by its `ref` prop name, or `null` if not found.
 
 ```ts
 onMount: (ctx) => {
-  const input = ctx.getRef('search-input')
-  if (input) input.focus()
+  const input = ctx.getRef('search-input') as HTMLInputElement | null
+  input?.focus()
 }
 ```
 
@@ -142,24 +174,32 @@ interface ComponentInstance {
   id: string
   def: ComponentDef
   state: Record<string, unknown>
+  props: Record<string, unknown>
   node: VioNodeDescriptor | null
-  element: HTMLElement | null
+  element: Element | null
+  parentId: string | null
+  childIds: string[]
+  key?: string | number
   cleanup?: () => void
 }
 ```
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `id` | `string` | Auto-generated unique instance ID |
+| `id` | `string` | Unique ID based on the component's place in the tree, such as `App/List/Item[3]` |
 | `def` | `ComponentDef` | The component definition used to create this instance |
 | `state` | `Record<string, unknown>` | Current component state |
+| `props` | `Record<string, unknown>` | Current props |
 | `node` | `VioNodeDescriptor \| null` | Last rendered virtual node |
-| `element` | `HTMLElement \| null` | DOM element the component is rendered into |
+| `element` | `Element \| null` | The component's own top element |
+| `parentId` | `string \| null` | ID of the component that contains it |
+| `childIds` | `string[]` | IDs of the components inside it |
+| `key` | `string \| number \| undefined` | Its key, if any |
 | `cleanup` | `(() => void) \| undefined` | Cleanup function returned by `onMount`, if any |
 
 ## Lifecycle Hooks
 
-Components have three lifecycle hooks that run at specific points:
+Components have three lifecycle hooks, and `onError` for failures:
 
 ### onMount
 
@@ -189,15 +229,18 @@ const Timer = defineComponent({
 
 ### onUpdate
 
-Called after every state change and re-render. Receives the previous state as the second argument.
+Called after `setState` has updated the DOM. Receives the previous state as the second argument. It doesn't run when only props or the store changed.
 
 ```ts
 const Logger = defineComponent({
   name: 'Logger',
   state: { value: '' },
-  render: (state) => ({
+  render: (state, ctx) => ({
     tag: 'input',
-    props: { value: state.value }
+    props: {
+      value: state.value,
+      onInput: (e: Event) => ctx.setState({ value: (e.target as HTMLInputElement).value })
+    }
   }),
   onUpdate: (ctx, prevState) => {
     const current = ctx.getState()
@@ -223,6 +266,20 @@ const Tracker = defineComponent({
 })
 ```
 
+### onError
+
+Called when this component, or one inside it, throws while rendering. Return what to show instead. Vio tries the normal render again on the next change.
+
+```ts
+const Safe = defineComponent({
+  name: 'Safe',
+  render: () => ({ tag: 'div', children: [{ tag: Counter }] }),
+  onError: (error) => ({ tag: 'p', props: { role: 'alert' }, children: [error.message] })
+})
+```
+
+See [Errors and Safety](/guide/errors-and-safety).
+
 ## Full Example
 
 ```ts
@@ -230,33 +287,35 @@ import { defineComponent } from '@elicondigital/vio'
 
 const TodoList = defineComponent({
   name: 'TodoList',
-  state: {
-    items: [],
-    input: ''
-  },
-  render: (state) => ({
+  state: { items: [], input: '' },
+  render: (state, ctx) => ({
     tag: 'div',
     children: [
       { tag: 'h2', children: ['Todo List'] },
       {
         tag: 'ul',
-        children: (state.items as string[]).map((item) => ({
-          tag: 'li',
-          children: [item]
-        }))
+        children: (state.items as string[]).map((item, i) => ({ tag: 'li', key: i, children: [item] }))
       },
-      { tag: 'input', props: { id: 'todo-input', value: state.input } },
-      { tag: 'button', props: { id: 'add-btn' }, children: ['Add'] }
+      {
+        tag: 'input',
+        props: {
+          value: state.input,
+          placeholder: 'New item',
+          onInput: (e: Event) => ctx.setState({ input: (e.target as HTMLInputElement).value })
+        }
+      },
+      {
+        tag: 'button',
+        props: {
+          onClick: () => ctx.setState({ items: [...(state.items as string[]), state.input], input: '' })
+        },
+        children: ['Add']
+      }
     ]
   }),
-  onMount: (ctx) => {
-    ctx.emit('todo:mounted')
-  },
   onUpdate: (ctx, prevState) => {
-    const current = ctx.getState()
-    if ((current.items as string[]).length !== (prevState.items as string[]).length) {
-      ctx.emit('todo:changed', { count: (current.items as string[]).length })
-    }
+    const count = (ctx.getState().items as string[]).length
+    if (count !== (prevState.items as string[]).length) ctx.emit('todo:changed', { count })
   }
 })
 ```

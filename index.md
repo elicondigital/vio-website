@@ -23,10 +23,10 @@ features:
     details: Every mutation flows through an observable event stream. Subscribe to state changes, route transitions, component lifecycle, and custom events. Full history tracking.
   - icon: "#/"
     title: Routing
-    details: Hash-based routing with parameterized paths, query string parsing, and route guards. Conditional access control backed by store state.
+    details: Hash-based routing with parameterized paths, query string parsing, and route guards. Guards allow, skip or redirect based on store state.
   - icon: "AI"
-    title: MCP Devtools
-    details: Control your running app from any AI agent via Model Context Protocol. Inspect state, dispatch actions, navigate, and batch operations — all through MCP tools.
+    title: MCP Devtools and CLI
+    details: Any AI agent can see your running app as text, click and type, run store actions and check the result, through MCP tools or the vio command.
   - icon: "<>"
     title: Components
     details: Define components with pure render functions, local state, and lifecycle hooks. Mount, update, and unmount with full programmatic control.
@@ -35,5 +35,5 @@ features:
     details: Declarative form definitions with field validation, auto-generated HTML, and programmatic value access. Create forms from config, render as component trees.
   - icon: "|>"
     title: Batch Operations
-    details: Execute multiple operations atomically — setState, dispatch, navigate, add or remove components in a single call. Designed for AI agent workflows.
+    details: Apply several changes with one render — setState, dispatch, navigate and more. Every operation is checked first, and state is restored if one fails.
 ---

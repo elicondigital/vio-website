@@ -1,70 +1,55 @@
 # Devtools Overview
 
-Vio Devtools is an MCP (Model Context Protocol) integration that exposes a running Vio application to AI agents. Any MCP-compatible client -- such as Claude Desktop, Cursor, or Claude Code -- can inspect component trees, read and write state, dispatch store actions, navigate routes, and more, all while your app is running in the browser.
+Vio Devtools connects a running Vio app to AI agents. An agent can read the page, click and type, run store actions, and check the result, without screenshots or CSS selectors.
 
-## Why Devtools?
+There are two ways to use it:
 
-Traditional browser devtools are designed for humans. Vio Devtools is designed for AI agents. Instead of clicking through panels, an agent calls structured MCP tools to understand and control your application programmatically. This enables workflows like:
+- **[MCP tools](./mcp-tools)** for MCP clients such as Claude Code, Claude Desktop and Cursor
+- **[The `vio` CLI](./cli)** for coding agents and scripts that run shell commands
 
-- **AI-assisted debugging** -- an agent inspects component state and event history to diagnose issues
-- **Automated testing** -- an agent navigates routes, dispatches actions, and asserts on state
-- **Live prototyping** -- an agent modifies component state in real time to explore UI variations
+Both drive the same page and offer the same operations.
 
-## Architecture
+## What an agent can do
 
-Vio Devtools consists of three layers connected in a pipeline:
+- **Debug**: read state, recent events and errors
+- **Test**: act on the page, then assert on text, routes and state
+- **Operate**: run named store actions, with confirmation for the risky ones
+- **Build UI**: fill a [spec view](/guide/generated-ui) with a validated JSON description of a screen
+
+## How it works
 
 ```
-┌──────────────┐       stdio        ┌──────────────┐    WebSocket     ┌──────────────┐
-│              │ ◄────────────────► │              │ ◄──────────────► │              │
-│   AI Agent   │                    │  MCP Server  │    port 3100     │   Browser    │
-│  (Claude,    │   MCP Protocol     │  (Node.js)   │                  │   Client     │
-│   Cursor)    │                    │              │                  │  (Vio App)   │
-│              │ ◄────────────────► │              │ ◄──────────────► │              │
-└──────────────┘                    └──────────────┘                  └──────────────┘
+AI agent ── MCP (stdio) ──┐
+                          ├── Devtools server ── WebSocket :3100 ── Your app
+vio CLI ── HTTP :3101 ────┘        (Node.js)                       (browser)
 ```
 
-### MCP Server (stdio)
+1. **Your app** calls `connectDevtools(app)`, which opens a WebSocket to the server.
+2. **The server** passes each request to the app and returns the answer. A request times out after 5 seconds.
+3. **The agent** reaches the server over MCP, or through the CLI's local control port.
 
-The MCP server is a Node.js process that communicates with the AI agent over standard input/output using the Model Context Protocol. It registers 11 tools that map to Vio app operations. When the agent calls a tool, the server forwards the request over WebSocket to the browser client and returns the response.
+For example, when an agent calls `vio_act({ ref: "button:Add", action: "click" })`, the browser runs `app.act("button:Add", "click")`. The agent gets back only the lines of the page that changed.
 
-### WebSocket Bridge
+## One page at a time
 
-The bridge is a `WebSocketServer` running on port 3100 (configurable via the `VIO_DEVTOOLS_PORT` environment variable). It accepts a single browser client connection at a time. Each MCP tool call is serialized as a JSON-RPC-style message with an auto-incrementing `id`, `method`, and `params`. The bridge enforces a 5-second timeout per call.
+The server drives one page. When you open the app in a second tab, the newer tab takes over and the older one stands by until the newer one closes. `vio status` shows which page is connected.
 
-### Browser Client
+Pages reconnect by themselves when the server restarts.
 
-The browser client is a lightweight WebSocket connection embedded in your Vio app. When it receives a request from the bridge, it calls the corresponding method on the Vio app instance (e.g., `app.getState()`, `app.dispatch()`) and sends the result back. No UI is rendered -- it is purely a programmatic interface.
+## Security
 
-## Request Lifecycle
+The server is meant for local development:
 
-1. The AI agent calls an MCP tool, for example `vio_get_state({ instanceId: "Counter-1" })`
-2. The MCP server receives the call and forwards it to the WebSocket bridge
-3. The bridge sends a JSON message to the connected browser client: `{ id: 1, method: "getState", params: { instanceId: "Counter-1" } }`
-4. The browser client calls `app.getState("Counter-1")` and sends back: `{ id: 1, result: { count: 42 } }`
-5. The bridge resolves the pending call and the MCP server returns the result to the agent
+- Both ports accept connections from your own machine only.
+- The WebSocket rejects pages that aren't served from localhost, unless you allow their origin.
+- The control port rejects all browser requests.
+- You can require a token on both ports.
 
-## Available Tools
+See [Setup](./setup#environment-variables) for the settings. Connect devtools in development builds only, because a connected agent has full control of the app.
 
-Vio Devtools exposes 11 MCP tools:
+## Next steps
 
-| Tool | Description |
-|------|-------------|
-| `vio_get_state` | Get component local state |
-| `vio_set_state` | Merge partial state into a component |
-| `vio_get_store` | Read the global store |
-| `vio_dispatch` | Dispatch an action to the store |
-| `vio_navigate` | Navigate to a route |
-| `vio_get_component_tree` | Get the full component tree |
-| `vio_get_registered_components` | List registered component names |
-| `vio_remove_component` | Unmount a component |
-| `vio_batch` | Execute multiple operations atomically |
-| `vio_emit` | Emit an event on the event bus |
-| `vio_get_event_history` | Get the last 100 events |
-
-See the [MCP Tools Reference](./mcp-tools) for full parameter and return type documentation.
-
-## Next Steps
-
-- [Setup](./setup) -- install and configure devtools in your project
-- [MCP Tools Reference](./mcp-tools) -- detailed documentation for every tool
+- [Setup](./setup): install and connect devtools
+- [MCP Tools Reference](./mcp-tools): every tool and its parameters
+- [CLI](./cli): commands, exit codes and scripts
+- [Agent API](/guide/agent-api): the same operations from code

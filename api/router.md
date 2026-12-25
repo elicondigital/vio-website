@@ -41,15 +41,17 @@ new Router(routes: Route[], bus: EventBus)
 interface Route {
   path: string
   component: ComponentDef
-  guard?: (store: Record<string, unknown>) => boolean
+  guard?: RouteGuard
 }
+
+type RouteGuard = (store: Record<string, unknown>) => boolean | string
 ```
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
 | `path` | `string` | Yes | URL path pattern. Supports static segments, dynamic params (`:id`), and wildcard (`*`). |
 | `component` | [`ComponentDef`](./types#componentdef) | Yes | Component to render when this route matches |
-| `guard` | `(store: Record<string, unknown>) => boolean` | No | Guard function. If it returns `false`, the route is skipped. Receives the current store state. |
+| `guard` | `RouteGuard` | No | Receives the store state, or `{}` without a store. Return `true` to allow the route, `false` to skip it, or a path to redirect to. |
 
 ### Path Matching
 
@@ -97,7 +99,7 @@ This is called automatically by `createApp` when both a store and routes are con
 
 ### resolve(path)
 
-Resolves a path against the route definitions without triggering navigation or emitting events. Returns the matching `RouteMatch` or `null`.
+Resolves a path against the route definitions without triggering navigation or emitting events. Returns the matching `RouteMatch` or `null`. Follows guard redirects, and throws `E_REDIRECT_LOOP` after more than 10.
 
 ```ts
 resolve(path: string): RouteMatch | null
@@ -148,13 +150,15 @@ if (current) {
 
 ## Events Emitted
 
-The router emits three events during navigation (in order):
+The router emits three events when a route matches (in order):
 
 | Event | Payload | Description |
 |-------|---------|-------------|
 | `route:before` | `{ from: string \| null, to: string }` | Before the route change is applied |
 | `route:change` | `{ from: string \| null, to: string, params: Record<string, string> }` | After the current route is updated |
-| `route:after` | `{ path: string, params: Record<string, string> }` | After navigation is complete |
+| `route:after` | `{ path: string, params: Record<string, string> }` | Last, with the final path |
+
+When no route matches, the app emits `route:notfound` with `{ path }`.
 
 ## Full Example
 
@@ -168,10 +172,10 @@ const Home = defineComponent({
 
 const UserProfile = defineComponent({
   name: 'UserProfile',
-  render: (state) => ({
+  render: (_state, ctx) => ({
     tag: 'div',
     children: [
-      { tag: 'h1', children: [`User ${state.userId}`] }
+      { tag: 'h1', children: [`User ${ctx.route.params.id}`] }
     ]
   })
 })

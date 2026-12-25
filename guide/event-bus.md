@@ -13,13 +13,14 @@ This design serves two audiences:
 
 ## Event Shape
 
-Every event is a `VioEvent` object with three fields:
+Every event is a `VioEvent` object with four fields:
 
 ```typescript
 interface VioEvent {
   type: string                        // event identifier
   payload: Record<string, unknown>    // event-specific data
   timestamp: number                   // Date.now() when emitted
+  seq: number                         // increases by 1 with each event
 }
 ```
 
@@ -38,15 +39,11 @@ app.on('component:mount', (event) => {
   // event.payload:
   // {
   //   name: 'Counter',
-  //   id: 'Counter-1',
+  //   id: 'Counter',
   //   state: { count: 0 }
   // }
 })
 ```
-
-#### `component:update`
-
-Triggered when `setState` is called on a component. The underlying event on the bus is `state:change` (see below), while the `onUpdate` lifecycle hook fires on the component instance itself.
 
 #### `component:unmount`
 
@@ -57,7 +54,7 @@ app.on('component:unmount', (event) => {
   // event.payload:
   // {
   //   name: 'Counter',
-  //   id: 'Counter-1'
+  //   id: 'Counter'
   // }
 })
 ```
@@ -73,7 +70,7 @@ app.on('state:change', (event) => {
   // event.payload:
   // {
   //   component: 'Counter',
-  //   id: 'Counter-1',
+  //   id: 'Counter',
   //   prev: { count: 0 },
   //   next: { count: 1 }
   // }
@@ -141,6 +138,10 @@ app.on('route:after', (event) => {
 })
 ```
 
+#### `route:notfound`
+
+Emitted when no route matches. The payload is `{ path }`.
+
 ### Batch Operations
 
 #### `batch:start`
@@ -156,7 +157,7 @@ app.on('batch:start', (event) => {
 
 #### `batch:end`
 
-Emitted when a batch operation completes.
+Emitted when a batch operation finishes. If an operation failed, the payload also has `error`.
 
 ```typescript
 app.on('batch:end', (event) => {
@@ -164,6 +165,14 @@ app.on('batch:end', (event) => {
   // { operations: 3 }
 })
 ```
+
+### Problems
+
+| Event | Payload | When |
+|-------|---------|------|
+| `component:error` | `id`, `name`, `phase`, `message` | A component threw. `handled: true` means an error boundary caught it |
+| `security:blocked` | `reason` and details | Unsafe content was [dropped](./errors-and-safety#blocked-content) |
+| `listener:error` | `event`, `message` | An event listener threw. It's only recorded in the history, so read it with `app.getEventHistory()` |
 
 ## Subscribing to Events
 
@@ -193,7 +202,7 @@ This is particularly useful for debugging and logging.
 
 ### Multiple Subscribers
 
-You can attach as many handlers as you want to the same event type. They all fire in the order they were registered.
+You can attach as many handlers as you want to the same event type. They all fire in the order they were registered, and one that throws doesn't stop the others.
 
 ```typescript
 // Logger
@@ -214,7 +223,7 @@ app.on('store:change', (event) => {
 
 ## Custom Events
 
-Emit your own events using `app.emit()`. Custom events flow through the same bus and appear in the event history alongside built-in events.
+Emit your own events using `app.emit()`, or `ctx.emit()` in a component. Custom events flow through the same bus and appear in the event history alongside built-in events.
 
 ```typescript
 // Emit a custom event
@@ -244,8 +253,8 @@ const history = app.getEventHistory()
 
 // Returns an array of VioEvent objects, oldest first
 // [
-//   { type: 'component:mount', payload: {...}, timestamp: 1709001234567 },
-//   { type: 'state:change', payload: {...}, timestamp: 1709001234589 },
+//   { type: 'component:mount', payload: {...}, timestamp: 1709001234567, seq: 1 },
+//   { type: 'state:change', payload: {...}, timestamp: 1709001234589, seq: 2 },
 //   ...
 // ]
 ```
@@ -267,13 +276,12 @@ stateChanges.forEach(e => {
 
 ### Using History for AI Agents
 
-The event history is one of the key features that makes Vio AI-agent-friendly. An MCP tool can call `getEventHistory()` to understand what happened in the app — without needing to instrument anything manually.
+Agents can read recent events with the [`vio_debug`](/devtools/mcp-tools#vio-debug) tool, without you adding any logging:
 
 ```typescript
-// An MCP tool might do this:
 const events = app.getEventHistory()
-const lastNavigation = events.findLast(e => e.type === 'route:change')
-const recentErrors = events.filter(e => e.type === 'error:occurred')
+const lastNavigation = events.filter(e => e.type === 'route:change').pop()
+const errors = events.filter(e => e.type === 'component:error')
 ```
 
 ## Practical Patterns
@@ -349,8 +357,13 @@ app.on('component:unmount', (event) => {
 | `component:unmount` | `name`, `id` | Component removed from DOM |
 | `state:change` | `component`, `id`, `prev`, `next` | `setState` called on a component |
 | `store:change` | `action`, `payload`, `prev`, `next` | `dispatch` called on the store |
-| `route:before` | `from`, `to` | Before route resolution |
-| `route:change` | `from`, `to`, `params` | After route resolved |
-| `route:after` | `path`, `params` | After navigation complete |
+| `component:error` | `id`, `name`, `phase`, `message` | A component threw |
+| `route:before` | `from`, `to` | Before the current route changes |
+| `route:change` | `from`, `to`, `params` | The current route changed |
+| `route:after` | `path`, `params` | After `route:change` |
+| `route:notfound` | `path` | No route matched |
 | `batch:start` | `operations` | Batch operation begins |
-| `batch:end` | `operations` | Batch operation ends |
+| `batch:end` | `operations`, `error` on failure | Batch operation ends |
+| `security:blocked` | `reason`, details | Unsafe content was dropped |
+| `listener:error` | `event`, `message` | A listener threw (history only) |
+| `app:destroy` | -- | `app.destroy()` was called |

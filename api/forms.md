@@ -32,7 +32,7 @@ interface FormConfig {
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
 | `fields` | `Record<string, FieldDef>` | Yes | Map of field name to field definition |
-| `onSubmit` | `(values: Record<string, unknown>) => void` | No | Callback invoked on form submission |
+| `onSubmit` | `(values: Record<string, unknown>) => void` | No | Accepted but not called yet. Handle the form's `submit` event instead |
 
 ### FieldDef
 
@@ -146,6 +146,8 @@ form.reset()
 
 Generates a [`VioNodeDescriptor`](./types#vionodedescriptor) representing the form as HTML. Each field is wrapped in a `<div class="form-field">` containing an optional `<label>` and an `<input>`.
 
+The inputs don't update the form by themselves. See [Using Forms Inside Components](/guide/forms#using-forms-inside-components).
+
 ```ts
 toNodeDescriptor(): VioNodeDescriptor
 ```
@@ -218,9 +220,6 @@ const form = createForm({
         return null
       }
     }
-  },
-  onSubmit: (values) => {
-    console.log('Submitted:', values)
   }
 })
 

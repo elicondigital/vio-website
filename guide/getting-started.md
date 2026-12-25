@@ -7,9 +7,9 @@ Vio is an **AI-agent-first frontend framework**. It is designed from the ground 
 Core principles:
 
 - **JSON-to-DOM** -- Components return plain `{ tag, props, children }` objects. No templates, no JSX, no compiler step. Any LLM can produce valid component trees.
-- **Immutable state** -- State changes produce new objects. The virtual DOM diff determines exactly what to update.
+- **Immutable state** -- State changes produce new objects. Vio compares the old and new trees and updates only what changed.
 - **Observable everything** -- All mutations flow through an event bus. Every state change, route transition, and store dispatch is serializable, loggable, and replayable.
-- **MCP-ready** -- Connect the companion `@elicondigital/vio-devtools` package and any MCP-capable client (Claude Code, Cursor, etc.) can read state, dispatch actions, navigate routes, and inspect the component tree in real time.
+- **Agent-ready** -- Agents can read the page as text, act on it and check the result, through the [Agent API](./agent-api), [MCP tools](/devtools/mcp-tools) or the [CLI](/devtools/cli).
 
 ## Installation
 
@@ -28,6 +28,8 @@ yarn add @elicondigital/vio
 ```
 
 :::
+
+Coming from `@atrotos/vio`? See [Upgrading to 3.0](./upgrading).
 
 ## Your First Component
 
@@ -48,14 +50,14 @@ const Greeting = defineComponent({
 })
 ```
 
-The render function receives the current `state` object and returns a tree of descriptors. Each descriptor has:
+The render function receives the current `state` and a [context object](./components#componentcontext), and returns a tree of descriptors. Each descriptor has:
 
 | Property   | Type                                        | Description                              |
 |------------|---------------------------------------------|------------------------------------------|
 | `tag`      | `string \| ComponentDef`                    | HTML tag name or a nested component      |
 | `props`    | `Record<string, unknown>`                   | HTML attributes and event handlers       |
-| `children` | `Array<VioNodeDescriptor \| string \| number \| boolean \| null>` | Child nodes  |
-| `key`      | `string \| number`                          | Optional key for diffing                 |
+| `children` | `VioChild[]`                                | Child nodes: descriptors, text, numbers or nested arrays |
+| `key`      | `string \| number`                          | Identifies an item in a list             |
 
 ::: tip
 Because components are plain data, any tool that can produce JSON can produce a Vio component tree -- including LLMs.
@@ -100,117 +102,82 @@ Call `app.mount()` to render the application into the DOM. The router reads the 
 app.mount()
 ```
 
-Vio uses hash-based routing (`#/path`). When the hash changes, the router automatically unmounts the current component and mounts the matching one.
+Vio uses hash-based routing (`#/path`). When the hash changes, the router shows the matching component.
 
 ## Complete Example
 
-Here is a full working example that puts all the pieces together -- a counter app with a global store for theming:
+Here is a counter with local state, and a theme in the global store:
 
 ```typescript
 import { createApp, defineComponent } from '@elicondigital/vio'
 
-// Define a Counter component with local state
 const Counter = defineComponent({
   name: 'Counter',
   state: { count: 0 },
-  render(state, store) {
+  render(state, ctx) {
     return {
       tag: 'div',
-      props: { class: `counter ${store?.theme ?? 'light'}` },
+      props: { class: ['counter', String(ctx.store.theme)] },
       children: [
-        {
-          tag: 'h1',
-          children: [`Count: ${state.count}`]
-        },
+        { tag: 'h1', children: [`Count: ${state.count}`] },
         {
           tag: 'button',
-          props: {
-            onClick: () => {
-              // State updates happen through the app runtime API
-            }
-          },
+          props: { onClick: () => ctx.setState({ count: (state.count as number) + 1 }) },
           children: ['Increment']
         },
         {
-          tag: 'p',
-          children: [`Current theme: ${store?.theme ?? 'light'}`]
+          tag: 'button',
+          props: { onClick: () => ctx.dispatch('toggleTheme') },
+          children: [`Theme: ${ctx.store.theme}`]
         }
       ]
     }
   },
-  onMount(ctx) {
-    console.log('Counter mounted!')
+  onMount() {
+    console.log('Counter mounted')
     // onMount can return a cleanup function
-    return () => console.log('Counter cleanup')
-  },
-  onUpdate(ctx, prevState) {
-    console.log('State changed from', prevState, 'to', ctx.getState())
-  },
-  onUnmount(ctx) {
-    console.log('Counter unmounted')
+    return () => console.log('Counter removed')
   }
 })
 
-// Create the app
 const app = createApp({
   root: '#app',
-  routes: [
-    { path: '/', component: Counter }
-  ],
+  routes: [{ path: '/', component: Counter }],
   store: {
     state: { theme: 'light' },
     actions: {
-      toggleTheme(state) {
-        return { ...state, theme: state.theme === 'light' ? 'dark' : 'light' }
-      }
+      toggleTheme: (state) => ({ ...state, theme: state.theme === 'light' ? 'dark' : 'light' })
     }
   }
 })
 
-// Mount the app
 app.mount()
+```
 
-// --- Runtime API examples ---
+### Controlling the app from code
+
+The app object can read and change everything while it runs:
+
+```typescript
+// Listen for events
+app.on('state:change', (event) => {
+  console.log('State changed:', event.payload.next)
+})
 
 // Read and update component state
-const tree = app.getComponentTree()
-app.setState(tree.id, { count: 5 })
-console.log(app.getState(tree.id)) // { count: 5 }
+app.setState('Counter', { count: 5 })
+console.log(app.getState('Counter')) // { count: 5 }
 
-// Dispatch a global store action
+// Run a global store action
 app.dispatch('toggleTheme')
 console.log(app.getStore()) // { theme: 'dark' }
 
-// Listen for events
-app.on('state:change', (event) => {
-  console.log('State changed:', event)
-})
-
-// Navigate programmatically
-app.navigate('/other-page')
-
-// Batch multiple operations atomically
-app.batch([
-  { action: 'setState', target: tree.id, payload: { count: 10 } },
-  { action: 'dispatch', payload: { action: 'toggleTheme' } }
-])
+// See the page as an agent does, and act on it
+console.log(app.see())
+await app.act('button:Increment', 'click')
 ```
 
-### What Each Part Does
-
-1. **`defineComponent()`** creates a component definition with a name, initial state, a render function, and optional lifecycle hooks (`onMount`, `onUpdate`, `onUnmount`).
-
-2. **`render(state, store?)`** receives the component's local state and the optional global store state. It returns a `VioNodeDescriptor` tree describing the UI.
-
-3. **`createApp()`** accepts a root element, route definitions, and an optional global store. It wires up the renderer, router, event bus, and store.
-
-4. **`app.mount()`** reads the current URL hash, resolves the matching route, and renders the component into the root element.
-
-5. **Runtime API** -- After mounting, the app exposes methods like `setState()`, `dispatch()`, `navigate()`, `getComponentTree()`, and `batch()` for programmatic control. These are the same methods that AI agents use through the MCP devtools.
-
-::: tip
-Every component instance gets a unique ID like `"Counter-1"`. Use `app.getComponentTree()` to discover IDs, then use them with `app.setState()` and other runtime methods.
-:::
+`'Counter'` is the component's instance ID. Use `app.getComponentTree()` to list the IDs of everything on the page. See [Component IDs](./components#component-ids).
 
 ## HTML Setup
 
@@ -240,4 +207,7 @@ Now that you have a running Vio app, explore the core concepts:
 - [Event Bus](/guide/event-bus) -- Observable event system for logging and debugging
 - [HTTP Client](/guide/http-client) -- Fetch wrapper with interceptors
 - [Forms](/guide/forms) -- Form state management and validation
-- [Batch Operations](/guide/batch-operations) -- Execute multiple operations atomically
+- [Batch Operations](/guide/batch-operations) -- Apply several changes in one render
+- [Errors and Safety](/guide/errors-and-safety) -- Error boundaries and blocked content
+- [Agent API](/guide/agent-api) -- See, operate and check a running app
+- [Generated UI](/guide/generated-ui) -- Let agents build screens from validated JSON

@@ -78,7 +78,7 @@ const form = createForm({
 ```
 
 :::tip
-Validation functions are pure -- they receive the value and return a result. This makes them easy to test in isolation.
+Validation functions only receive the value and return a result, so they're easy to test on their own.
 :::
 
 ## Form Methods
@@ -141,6 +141,8 @@ form.reset()
 
 `form.toNodeDescriptor()` returns a `VioNodeDescriptor` representing the form as HTML. This descriptor can be used as the return value of a component's `render` function.
 
+The generated inputs don't update the form by themselves. Listen for input events as shown in [Using Forms Inside Components](#using-forms-inside-components).
+
 The generated structure looks like this:
 
 ```typescript
@@ -172,63 +174,70 @@ Each field is wrapped in a `<div class="form-field">`. If a `label` is defined, 
 
 ## Using Forms Inside Components
 
-Here is a complete example of a login form component:
+Create the form outside `render`, pass what the user types to `setValue()`, and validate on submit:
 
 ```typescript
-import { createForm } from '@elicondigital/vio'
+import { createApp, createForm, defineComponent } from '@elicondigital/vio'
 
-const LoginForm = {
-  name: 'LoginForm',
-  state: { submitted: false, errors: {} },
-
-  onMount(ctx) {
-    const form = createForm({
-      fields: {
-        email: {
-          initial: '',
-          label: 'Email',
-          type: 'email',
-          validate: (v) => (v as string).includes('@') ? null : 'Invalid email'
-        },
-        password: {
-          initial: '',
-          label: 'Password',
-          type: 'password',
-          validate: (v) => (v as string).length >= 8 ? null : 'Too short'
-        }
-      }
-    })
-
-    // Store the form instance in state so render can access it
-    ctx.setState({ form })
-  },
-
-  render(state) {
-    if (!state.form) {
-      return { tag: 'p', children: ['Loading...'] }
+const form = createForm({
+  fields: {
+    email: {
+      initial: '',
+      label: 'Email',
+      type: 'email',
+      validate: (v) => (v as string).includes('@') ? null : 'Invalid email'
+    },
+    password: {
+      initial: '',
+      label: 'Password',
+      type: 'password',
+      validate: (v) => (v as string).length >= 8 ? null : 'Too short'
     }
+  }
+})
 
-    const form = state.form as VioForm
+const LoginForm = defineComponent({
+  name: 'LoginForm',
+  state: { errors: {} },
+  render(state, ctx) {
+    const fields = form.toNodeDescriptor()
+    const errors = Object.values(state.errors as Record<string, string | null>).filter(Boolean)
+
     return {
-      tag: 'div',
-      children: [
-        form.toNodeDescriptor(),
-        {
-          tag: 'button',
-          props: {
-            onclick: () => {
-              if (form.isValid()) {
-                console.log('Submitting:', form.getValues())
-              }
-            }
-          },
-          children: ['Log In']
+      ...fields,
+      props: {
+        novalidate: true, // use the form's own validation, not the browser's
+        // Input events bubble up from every field
+        onInput: (e: Event) => {
+          const input = e.target as HTMLInputElement
+          form.setValue(input.name, input.value)
+        },
+        onSubmit: (e: Event) => {
+          e.preventDefault()
+          ctx.setState({ errors: form.validate() })
+          if (form.isValid()) console.log('Submitting:', form.getValues())
         }
+      },
+      children: [
+        ...(fields.children ?? []),
+        errors.length ? { tag: 'p', props: { role: 'alert' }, children: [errors.join(', ')] } : null,
+        { tag: 'button', props: { type: 'submit' }, children: ['Log In'] }
       ]
     }
   }
-}
+})
+
+const app = createApp({ root: '#app', routes: [{ path: '/', component: LoginForm }] })
+app.mount()
 ```
+
+Input values from the page are always strings. Convert them in `onInput` if a field needs a number.
+
+The form object isn't part of component state, so call `ctx.setState()` when a change to it should show on the page.
+
+::: warning
+`createForm` accepts an `onSubmit` option but doesn't call it yet. Handle the form's `submit` event yourself, as above.
+:::
 
 ## Form Validation Workflow
 

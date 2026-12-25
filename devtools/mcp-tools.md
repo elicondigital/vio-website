@@ -1,362 +1,181 @@
 # MCP Tools Reference
 
-This page documents every MCP tool exposed by `vio-devtools`. All tools communicate with the running Vio app through the WebSocket bridge and return JSON responses.
-
-## vio_get_state
-
-Get the local state of a component by its instance ID.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `instanceId` | `string` | Yes | Component instance ID (e.g. `"Counter-1"`) |
-
-**Returns:** The component's state as a JSON object.
-
-**Example:**
-
-```json
-// Request
-{ "instanceId": "Counter-1" }
-
-// Response
-{ "count": 42, "label": "My Counter" }
-```
-
----
-
-## vio_set_state
-
-Update the local state of a component by merging a partial state object into the existing state.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `instanceId` | `string` | Yes | Component instance ID |
-| `state` | `Record<string, unknown>` | Yes | Partial state to merge |
-
-**Returns:** `{ "success": true }`
-
-**Example:**
-
-```json
-// Request
-{ "instanceId": "Counter-1", "state": { "count": 100 } }
-
-// Response
-{ "success": true }
-```
-
-Only the keys provided in `state` are updated. Existing keys not included in the partial object are left unchanged.
-
----
-
-## vio_get_store
-
-Get the global store state.
-
-**Parameters:** None.
-
-**Returns:** The entire store state as a JSON object.
-
-**Example:**
-
-```json
-// Request
-{}
-
-// Response
-{
-  "todos": [
-    { "id": 1, "text": "Learn Vio", "done": false }
-  ],
-  "filter": "all"
-}
-```
-
----
-
-## vio_dispatch
-
-Dispatch an action to the global store.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `action` | `string` | Yes | Action name (e.g. `"addTodo"`) |
-| `payload` | `unknown` | No | Action payload |
-
-**Returns:** `{ "success": true }`
-
-**Example:**
-
-```json
-// Request
-{ "action": "addTodo", "payload": { "text": "Build something" } }
-
-// Response
-{ "success": true }
-```
-
----
-
-## vio_navigate
-
-Navigate to a route path.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `path` | `string` | Yes | Route path (e.g. `"/dashboard"`) |
-
-**Returns:** `{ "success": true }`
-
-**Example:**
-
-```json
-// Request
-{ "path": "/settings" }
-
-// Response
-{ "success": true }
-```
-
----
-
-## vio_get_component_tree
-
-Get the full component tree with instance IDs, component names, state, and children.
-
-**Parameters:** None.
-
-**Returns:** A tree structure with the following shape:
-
-```ts
-{
-  id: string
-  name: string
-  state: Record<string, unknown>
-  children: ComponentNode[]
-}
-```
-
-**Example:**
-
-```json
-// Request
-{}
-
-// Response
-{
-  "id": "AppRoot-1",
-  "name": "AppRoot",
-  "state": {},
-  "children": [
-    {
-      "id": "Header-1",
-      "name": "Header",
-      "state": { "title": "My App" },
-      "children": []
-    },
-    {
-      "id": "TodoList-1",
-      "name": "TodoList",
-      "state": { "filter": "active" },
-      "children": [
-        {
-          "id": "TodoItem-1",
-          "name": "TodoItem",
-          "state": { "editing": false },
-          "children": []
-        }
-      ]
-    }
-  ]
-}
-```
-
-This is useful for discovering instance IDs to pass to other tools like `vio_get_state` or `vio_set_state`.
-
----
-
-## vio_get_registered_components
-
-List all registered component names (not instances).
-
-**Parameters:** None.
-
-**Returns:** An array of component name strings.
-
-**Example:**
-
-```json
-// Request
-{}
-
-// Response
-["AppRoot", "Header", "TodoList", "TodoItem", "Footer"]
-```
-
----
-
-## vio_remove_component
-
-Unmount and remove a component by its instance ID.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `instanceId` | `string` | Yes | Component instance ID to remove |
-
-**Returns:** `{ "success": true }`
-
-**Example:**
-
-```json
-// Request
-{ "instanceId": "TodoItem-3" }
-
-// Response
-{ "success": true }
-```
-
-::: warning
-This permanently removes the component from the tree. Use with care.
+Vio Devtools gives an AI agent 8 MCP tools. Each one maps to a method of the [Agent API](/guide/agent-api), so what you learn here also applies in code and in the [CLI](./cli).
+
+| Tool | Use it to |
+|------|-----------|
+| [`vio_manifest`](#vio-manifest) | List routes, store actions, mounted components and their docs |
+| [`vio_see`](#vio-see) | Read the page as compact text |
+| [`vio_act`](#vio-act) | Click, fill, select and press |
+| [`vio_invoke`](#vio-invoke) | Run a store action |
+| [`vio_assert`](#vio-assert) | Wait for a condition and check it |
+| [`vio_state`](#vio-state) | Read state, or change a component's state |
+| [`vio_nav`](#vio-nav) | Go to a route |
+| [`vio_debug`](#vio-debug) | Inspect the component tree, recent events or errors |
+
+::: tip Upgrading from 0.1.0
+These replace the 11 tools of version 0.1.0. See [what replaced each tool](/guide/upgrading#devtools).
 :::
 
----
+## Refs and queries {#refs}
 
-## vio_batch
+`vio_see` gives every element a ref such as `e5`. A ref stays the same for as long as the element is on the page.
 
-Execute multiple operations atomically. This is useful when you need to make several changes that should be applied together.
+Anywhere a tool takes a `ref`, you can pass a query instead:
 
-**Parameters:**
+| Query | Matches |
+|-------|---------|
+| `button:Add` | The button named "Add" |
+| `textbox` | The only text box on the page |
+| `button.delete` | The button with class `delete` |
+| `group:Eggs>button.toggle` | The toggle button inside the group named "Eggs" |
+| `e20>button` | The button inside element `e20` |
 
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `operations` | `Operation[]` | Yes | Array of operations to execute |
+Names match exactly first (ignoring case), then by substring. If a query matches nothing or more than one element, the tool returns an error. For ambiguous matches, the error lists the candidates.
 
-Each operation has the following shape:
+## vio_manifest
 
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `action` | `"setState" \| "dispatch" \| "removeComponent" \| "navigate"` | Yes | The operation type |
-| `target` | `string` | No | Component instance ID or route path |
-| `payload` | `unknown` | No | Action-specific payload |
-
-**Returns:** `{ "success": true }`
-
-**Example:**
-
-```json
-// Request
-{
-  "operations": [
-    { "action": "setState", "target": "Counter-1", "payload": { "count": 0 } },
-    { "action": "dispatch", "target": "resetAll", "payload": null },
-    { "action": "navigate", "target": "/home" }
-  ]
-}
-
-// Response
-{ "success": true }
-```
-
-The supported actions are:
-
-| Action | `target` | `payload` |
-|--------|----------|-----------|
-| `setState` | Component instance ID | Partial state object to merge |
-| `dispatch` | Action name | Action payload |
-| `removeComponent` | Component instance ID | Not used |
-| `navigate` | Route path | Not used |
-
----
-
-## vio_emit
-
-Emit an event on the event bus.
-
-**Parameters:**
-
-| Name | Type | Required | Description |
-|------|------|----------|-------------|
-| `event` | `string` | Yes | Event type (e.g. `"state:change"`) |
-| `payload` | `Record<string, unknown>` | No | Event payload |
-
-**Returns:** `{ "success": true }`
-
-**Example:**
-
-```json
-// Request
-{ "event": "user:logout", "payload": { "reason": "session_expired" } }
-
-// Response
-{ "success": true }
-```
-
----
-
-## vio_get_event_history
-
-Get the recent event bus history. Returns the last 100 events.
-
-**Parameters:** None.
-
-**Returns:** An array of event objects:
-
-```ts
-{
-  type: string
-  payload: Record<string, unknown>
-  timestamp: number
-}
-```
-
-**Example:**
-
-```json
-// Request
-{}
-
-// Response
-[
-  {
-    "type": "state:change",
-    "payload": { "component": "Counter-1", "key": "count" },
-    "timestamp": 1709312400000
-  },
-  {
-    "type": "route:change",
-    "payload": { "from": "/home", "to": "/settings" },
-    "timestamp": 1709312401000
-  }
-]
-```
-
----
-
-## Error Handling
-
-All tools follow the same error pattern. If an operation fails, the MCP response will include `isError: true` and a text message describing the problem:
+Describes what the app can do. Call it first. It takes no parameters.
 
 ```json
 {
-  "content": [{ "type": "text", "text": "Error: No Vio app connected. Start your app and call connectDevtools(app)." }],
-  "isError": true
+  "route": "/",
+  "routes": ["/", "/admin (guard)"],
+  "actions": { "addTodo": "text:string · Add a todo", "clear": "confirm" },
+  "components": ["App", "TodoList"]
 }
 ```
 
-Common errors:
+The text next to each action comes from the store's [`meta`](/api/store#meta). `docs` is included when a mounted component defines `doc`, as [spec views](/guide/generated-ui) do.
 
-| Error | Cause |
-|-------|-------|
-| `No Vio app connected` | The browser client is not connected to the WebSocket bridge |
-| `Timeout: <method> did not respond within 5000ms` | The app did not respond in time |
-| `Unknown method: <name>` | The browser client received an unrecognized method name |
+## vio_see
+
+Returns the page as text, one line per meaningful element.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `diff` | `boolean` | No | Return only what changed since the last snapshot with the same options |
+| `ref` | `string` | No | Show only this element and its contents |
+| `depth` | `number` | No | Maximum nesting. Deeper lines collapse into `(+N)`. Default 12 |
+| `page` | `number` | No | Page of a long list to show, starting at 0. Lists are split every 50 children |
+
+```
+route=/
+e1 app
+ e2 main
+  e3 form: e4 textbox "New todo" val="", e5 button "Add"
+  e6 list
+   e7 item "Buy milk": e8 checkbox, e9 button "Delete"
+```
+
+In a diff, `+` marks an added line, `~` a changed or moved one, and `-` a removed one. If nothing changed, the result is `no changes`.
+
+Password fields show as `***`. Add a `data-vio-redact` attribute to hide the value of any other field.
+
+## vio_act
+
+Acts on an element, then returns a diff of the page.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `ref` | `string` | Yes | A ref or [query](#refs) |
+| `action` | `string` | Yes | `click`, `fill`, `check`, `uncheck`, `select`, `press`, `focus`, `blur`, `hover` or `submit` |
+| `value` | `string` | No | Text for `fill`, option value for `select`, key for `press` (default `Enter`) |
+
+```json
+{ "ref": "textbox:New todo", "action": "fill", "value": "Buy eggs" }
+```
+
+## vio_invoke
+
+Runs a named store action, then returns a diff of the page. Prefer it to clicking when an action exists for what you want.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `action` | `string` | Yes | Store action name |
+| `payload` | any | No | Passed to the action |
+| `confirm` | `boolean` | No | Required for actions marked `confirm` in the manifest. Set it only after the user approves |
+
+```json
+{ "action": "addTodo", "payload": "Buy eggs" }
+```
+
+Without `confirm`, a protected action fails with `E_CONFIRM` and doesn't run.
+
+## vio_assert
+
+Waits until every given condition holds, then returns `{ "pass": true }`. If time runs out, it returns `{ "pass": false, "detail": "..." }`, where `detail` says what was found instead.
+
+| Parameter | Type | Description |
+|-----------|------|-------------|
+| `text` | `string` | The page contains this text. With `ref`, that element contains it |
+| `route` | `string` | The current route path equals this |
+| `state` | `string` | JSON Pointer into the store, or into a component's state when `of` is set |
+| `of` | `string` | Component instance ID that `state` refers to |
+| `equals` | any | Expected value at `state`. Without it, the value only has to exist |
+| `ref` | `string` | Element to check, as a ref or query |
+| `checked` | `boolean` | Whether the `ref` element is checked |
+| `role` | `string` | At least one element has this role, such as `item` |
+| `count` | `number` | Exact number of elements with that `role` |
+| `not` | `boolean` | Invert the whole check |
+| `timeout` | `number` | How long to keep trying, in milliseconds. Default 1000, maximum 4000 |
+
+```json
+{ "text": "1 item left", "role": "item", "count": 1 }
+```
+
+## vio_state
+
+Reads the store or a component's state, or changes a component's state.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `id` | `string` | No | Component instance ID. Without it, the tool reads the store |
+| `path` | `string` | No | JSON Pointer to one value, such as `/todos/0/text` |
+| `set` | `object` | No | Merged into the component's state. Needs `id` |
+| `patch` | `array` | No | JSON Patch applied to the component's state. Needs `id` |
+
+Reads and `set` return the value at `path`. `patch` returns a diff of the page. Its operations are `add`, `remove`, `replace` and `test`. If one fails, none are applied.
+
+```json
+{
+  "id": "App/Counter",
+  "patch": [{ "op": "replace", "path": "/count", "value": 5 }]
+}
+```
+
+The store can't be written directly. Use `vio_invoke`, so changes always go through your actions.
+
+## vio_nav
+
+Goes to a route, then returns a diff of the page. Fails with `E_NOT_FOUND` when no route matches.
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `path` | `string` | Yes | Route path, such as `/users/42?tab=posts` |
+
+## vio_debug
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `what` | `string` | Yes | `tree`, `events` or `errors` |
+| `limit` | `number` | No | Number of events or errors to return. Default 20 |
+
+- `tree` returns every mounted component with its ID, state and props. Use it to find IDs for `vio_state`.
+- `events` returns recent events from the [event bus](/guide/event-bus).
+- `errors` returns recent `component:error`, `listener:error`, `security:blocked` and `route:notfound` events.
+
+## Errors
+
+A failed call returns `isError: true` and a message. Most start with a code and say how to fix the problem:
+
+| Message | What to do |
+|---------|------------|
+| `No Vio app connected` | Open the app and make sure it calls `connectDevtools(app)` |
+| `Timeout: ...` | The app took over 5 seconds to answer. Check that the page isn't frozen |
+| `E_REF` | The element is gone. Call `vio_see` for fresh refs |
+| `E_FIND` | No element matches the query. Check roles and names with `vio_see` |
+| `E_AMBIGUOUS` | Several elements match. Add a name, class or parent |
+| `E_DISABLED` | The element is disabled |
+| `E_UNKNOWN_ACTION` | No such store action. The message lists the available ones |
+| `E_CONFIRM` | Ask the user, then call again with `confirm: true` |

@@ -1,30 +1,38 @@
 # Types
 
-Complete reference for all TypeScript types exported by Vio.
+Reference for Vio's TypeScript types.
 
 ## Import
 
-All types are available as named exports from the `vio` package:
-
 ```ts
 import type {
-  VioNodeDescriptor,
-  VioChild,
-  ComponentDef,
-  ComponentContext,
-  ComponentInstance,
-  Route,
-  StoreConfig,
+  ActionMeta,
+  ActKind,
   AppConfig,
-  VioEvent,
-  VioEventType,
+  AssertCondition,
+  AssertResult,
   BatchOperation,
+  ComponentContext,
+  ComponentDef,
+  ComponentInstance,
+  ComponentTreeNode,
+  Manifest,
+  PatchOp,
+  RenderFunction,
+  Route,
+  RouteGuard,
+  RouteInfo,
+  SeeOptions,
+  StoreConfig,
+  VioApp,
+  VioChild,
+  VioEvent,
+  VioForm,
+  VioNodeDescriptor
 } from '@elicondigital/vio'
-
-import type { VioApp } from '@elicondigital/vio'
-import type { VioForm } from '@elicondigital/vio'
-import type { RouteMatch } from '@elicondigital/vio'
 ```
+
+`RouteMatch`, `VioEventType`, `FormConfig`, `FieldDef` and `HttpResponse` are described here but aren't exported. The types for generated UI are in the [Spec API](./spec).
 
 ---
 
@@ -46,7 +54,7 @@ interface VioNodeDescriptor {
 | `tag` | `string \| RenderFunction \| ComponentDef` | Yes | HTML tag name, a render function, or a component definition |
 | `props` | `Record<string, unknown>` | No | Element attributes and properties |
 | `children` | `VioChild[]` | No | Child nodes |
-| `key` | `string \| number` | No | Unique key for efficient diffing |
+| `key` | `string \| number` | No | Identifies an item in a list, so it keeps its element and state when the list changes |
 
 ```ts
 const node: VioNodeDescriptor = {
@@ -66,10 +74,10 @@ const node: VioNodeDescriptor = {
 A union type representing any valid child of a `VioNodeDescriptor`.
 
 ```ts
-type VioChild = VioNodeDescriptor | string | number | boolean | null | undefined
+type VioChild = VioNodeDescriptor | string | number | boolean | null | undefined | VioChild[]
 ```
 
-Strings and numbers are rendered as text nodes. `boolean`, `null`, and `undefined` are ignored during rendering.
+Strings and numbers are rendered as text nodes. `boolean`, `null`, and `undefined` are ignored during rendering. Arrays are flattened.
 
 ---
 
@@ -80,14 +88,16 @@ The function signature for a component's render method.
 ```ts
 type RenderFunction = (
   state: Record<string, unknown>,
-  store?: Record<string, unknown>
-) => VioNodeDescriptor
+  ctx: ComponentContext
+) => VioNodeDescriptor | null
 ```
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `state` | `Record<string, unknown>` | The component's local state |
-| `store` | `Record<string, unknown>` | The global store state (if a store is configured) |
+| `ctx` | [`ComponentContext`](#componentcontext) | Props, store, route and update functions |
+
+Return `null` to show nothing.
 
 ---
 
@@ -98,22 +108,26 @@ Defines the shape and behavior of a component.
 ```ts
 interface ComponentDef {
   name: string
+  doc?: string
   state?: Record<string, unknown>
   render: RenderFunction
   onMount?: (ctx: ComponentContext) => void | (() => void)
   onUpdate?: (ctx: ComponentContext, prevState: Record<string, unknown>) => void
   onUnmount?: (ctx: ComponentContext) => void
+  onError?: (error: Error, ctx: ComponentContext) => VioNodeDescriptor | null
 }
 ```
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
-| `name` | `string` | Yes | Unique component name |
+| `name` | `string` | Yes | Component name |
+| `doc` | `string` | No | Note for agents, shown in `app.manifest()` while mounted |
 | `state` | `Record<string, unknown>` | No | Initial state |
 | `render` | `RenderFunction` | Yes | Render function returning a virtual node |
 | `onMount` | `(ctx: ComponentContext) => void \| (() => void)` | No | Called after mount; may return cleanup function |
 | `onUpdate` | `(ctx: ComponentContext, prevState) => void` | No | Called after state changes |
 | `onUnmount` | `(ctx: ComponentContext) => void` | No | Called before removal |
+| `onError` | `(error: Error, ctx: ComponentContext) => VioNodeDescriptor \| null` | No | Returns fallback UI when rendering fails |
 
 See: [defineComponent](./define-component)
 
@@ -121,23 +135,21 @@ See: [defineComponent](./define-component)
 
 ## ComponentContext {#componentcontext}
 
-Passed to lifecycle hooks, providing methods to interact with the component.
+Passed to `render` and the lifecycle hooks.
 
 ```ts
 interface ComponentContext {
+  readonly id: string
+  readonly props: Record<string, unknown>
+  readonly store: Record<string, unknown>
+  readonly route: RouteInfo
   setState: (partial: Record<string, unknown>) => void
   getState: () => Record<string, unknown>
+  dispatch: (action: string, payload?: unknown) => void
   emit: (event: string, payload?: unknown) => void
-  getRef: (name: string) => HTMLElement | null
+  getRef: (name: string) => Element | null
 }
 ```
-
-| Method | Description |
-|--------|-------------|
-| `setState(partial)` | Merge partial state and trigger re-render |
-| `getState()` | Get a copy of current state |
-| `emit(event, payload?)` | Emit an event on the application event bus |
-| `getRef(name)` | Get a DOM element by ref name |
 
 See: [defineComponent - ComponentContext](./define-component#componentcontext)
 
@@ -152,22 +164,34 @@ interface ComponentInstance {
   id: string
   def: ComponentDef
   state: Record<string, unknown>
+  props: Record<string, unknown>
   node: VioNodeDescriptor | null
-  element: HTMLElement | null
+  element: Element | null
+  parentId: string | null
+  childIds: string[]
+  key?: string | number
   cleanup?: () => void
 }
 ```
 
-| Property | Type | Description |
-|----------|------|-------------|
-| `id` | `string` | Auto-generated unique instance ID |
-| `def` | `ComponentDef` | The component definition |
-| `state` | `Record<string, unknown>` | Current state |
-| `node` | `VioNodeDescriptor \| null` | Last rendered virtual node |
-| `element` | `HTMLElement \| null` | The component's DOM element |
-| `cleanup` | `(() => void) \| undefined` | Cleanup function from `onMount` |
-
 See: [defineComponent - ComponentInstance](./define-component#componentinstance)
+
+---
+
+## ComponentTreeNode {#componenttreenode}
+
+Returned by `app.getComponentTree()`. It contains plain data only.
+
+```ts
+interface ComponentTreeNode {
+  id: string
+  name: string
+  state: Record<string, unknown>
+  props?: Record<string, unknown>
+  key?: string | number
+  children: ComponentTreeNode[]
+}
+```
 
 ---
 
@@ -179,17 +203,33 @@ Defines a route mapping between a URL path and a component.
 interface Route {
   path: string
   component: ComponentDef
-  guard?: (store: Record<string, unknown>) => boolean
+  guard?: RouteGuard
 }
+
+type RouteGuard = (store: Record<string, unknown>) => boolean | string
 ```
 
 | Property | Type | Required | Description |
 |----------|------|----------|-------------|
 | `path` | `string` | Yes | URL pattern (supports `:param` dynamic segments and `*` wildcard) |
 | `component` | `ComponentDef` | Yes | Component to render when matched |
-| `guard` | `(store) => boolean` | No | Guard function; returns `false` to skip this route |
+| `guard` | `RouteGuard` | No | Return `true` to allow, `false` to skip this route, or a path to redirect to |
 
 See: [Router](./router)
+
+---
+
+## RouteInfo {#routeinfo}
+
+The current route, from `ctx.route` or `app.getRoute()`.
+
+```ts
+interface RouteInfo {
+  path: string
+  params: Record<string, string>
+  query: Record<string, string>
+}
+```
 
 ---
 
@@ -225,10 +265,18 @@ Configuration for the global store.
 interface StoreConfig {
   state: Record<string, unknown>
   actions: Record<string, StoreAction>
+  meta?: Record<string, ActionMeta>
+  freeze?: boolean
 }
 
 interface StoreAction {
   (state: Record<string, unknown>, payload?: unknown): Record<string, unknown>
+}
+
+interface ActionMeta {
+  doc?: string
+  params?: string
+  confirm?: boolean
 }
 ```
 
@@ -236,6 +284,8 @@ interface StoreAction {
 |----------|------|-------------|
 | `state` | `Record<string, unknown>` | Initial store state |
 | `actions` | `Record<string, StoreAction>` | Map of action name to handler. Each handler receives the current state and optional payload, and returns the new state. |
+| `meta` | `Record<string, ActionMeta>` | Descriptions of actions for agents |
+| `freeze` | `boolean` | Freeze state so changing it in place throws. Default `true` |
 
 See: [Store](./store)
 
@@ -272,6 +322,7 @@ interface VioEvent {
   type: VioEventType | string
   payload: Record<string, unknown>
   timestamp: number
+  seq: number
 }
 ```
 
@@ -280,6 +331,7 @@ interface VioEvent {
 | `type` | `VioEventType \| string` | Event type (built-in or custom) |
 | `payload` | `Record<string, unknown>` | Event data |
 | `timestamp` | `number` | Unix timestamp in milliseconds (`Date.now()`) |
+| `seq` | `number` | Increases by 1 with each event, so it orders events from the same millisecond |
 
 See: [EventBus](./event-bus)
 
@@ -296,27 +348,21 @@ type VioEventType =
   | 'component:mount'
   | 'component:update'
   | 'component:unmount'
+  | 'component:error'
   | 'route:before'
   | 'route:change'
   | 'route:after'
+  | 'route:notfound'
+  | 'security:blocked'
   | 'batch:start'
   | 'batch:end'
+  | 'app:destroy'
+  | 'listener:error'
 ```
 
-| Value | Source | Description |
-|-------|--------|-------------|
-| `state:change` | Renderer | Component state was updated |
-| `store:change` | Store | Global store state changed via dispatch |
-| `component:mount` | Renderer | A component was mounted to the DOM |
-| `component:update` | Renderer | A component was re-rendered |
-| `component:unmount` | Renderer | A component was removed from the DOM |
-| `route:before` | Router | Before a route change |
-| `route:change` | Router | Route has changed |
-| `route:after` | Router | After a route change |
-| `batch:start` | App | A batch operation started |
-| `batch:end` | App | A batch operation completed |
+`component:update` is part of the type but isn't emitted. Listen for `state:change` instead.
 
-See: [EventBus](./event-bus)
+See the [event reference](/guide/event-bus#event-reference) for payloads.
 
 ---
 
@@ -326,7 +372,7 @@ Describes a single operation within a batch call.
 
 ```ts
 interface BatchOperation {
-  action: 'setState' | 'addComponent' | 'removeComponent' | 'updateProps' | 'dispatch' | 'navigate'
+  action: 'setState' | 'removeComponent' | 'dispatch' | 'navigate'
   target?: string
   payload?: unknown
 }
@@ -343,13 +389,149 @@ interface BatchOperation {
 | Action | `target` | `payload` | Description |
 |--------|----------|-----------|-------------|
 | `setState` | Instance ID | `Record<string, unknown>` | Merge state into a component |
-| `dispatch` | -- | `{ action: string, value?: unknown }` | Dispatch a store action |
+| `dispatch` | -- | `{ action: string, payload?: unknown }` | Run a store action |
 | `removeComponent` | Instance ID | -- | Unmount a component |
 | `navigate` | Path string | -- | Navigate to a route |
-| `addComponent` | -- | -- | Reserved for future use |
-| `updateProps` | -- | -- | Reserved for future use |
 
 See: [createApp - batch](./create-app#batch-ops), [Batch Operations guide](/guide/batch-operations)
+
+---
+
+## PatchOp {#patchop}
+
+One JSON Patch operation, for `app.patchState()`. `path` is a JSON Pointer, and `-` as the last part adds to the end of an array.
+
+```ts
+type PatchOp =
+  | { op: 'add' | 'replace' | 'test'; path: string; value: unknown }
+  | { op: 'remove'; path: string }
+```
+
+`applyPatch(doc, ops)` is also exported. It returns a changed copy and leaves `doc` as it was.
+
+---
+
+## Manifest {#manifest}
+
+Returned by `app.manifest()`.
+
+```ts
+interface Manifest {
+  route: string | null
+  routes: string[]
+  actions: Record<string, string>
+  components: string[]
+  docs?: Record<string, string>
+}
+```
+
+| Property | Description |
+|----------|-------------|
+| `route` | Current path with its query |
+| `routes` | Route patterns. Guarded ones end with ` (guard)` |
+| `actions` | Store action name to its description from `meta` |
+| `components` | Names of mounted components |
+| `docs` | Component ID to its `doc`, for components that have one |
+
+---
+
+## SeeOptions {#seeoptions}
+
+Options for `app.see()`.
+
+```ts
+interface SeeOptions {
+  diff?: boolean
+  ref?: string
+  depth?: number
+  page?: number
+  pageSize?: number
+}
+```
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `diff` | `false` | Return only changes since the last snapshot with the same options |
+| `ref` | -- | Show only this element and its contents |
+| `depth` | `12` | Maximum nesting |
+| `page` | `0` | Page of long lists to show |
+| `pageSize` | `50` | Children per page |
+
+---
+
+## ActKind {#actkind}
+
+Actions for `app.act()`.
+
+```ts
+type ActKind =
+  | 'click' | 'fill' | 'check' | 'uncheck' | 'select'
+  | 'press' | 'focus' | 'blur' | 'hover' | 'submit'
+```
+
+---
+
+## AssertCondition {#assertcondition}
+
+What `app.assert()` waits for. Every field you give must hold.
+
+```ts
+interface AssertCondition {
+  text?: string
+  route?: string
+  state?: string
+  of?: string
+  equals?: unknown
+  ref?: string
+  value?: string
+  checked?: boolean
+  role?: string
+  count?: number
+  not?: boolean
+  timeout?: number
+}
+```
+
+| Property | Description |
+|----------|-------------|
+| `text` | The page contains this text. With `ref`, that element contains it |
+| `route` | The current route path equals this |
+| `state` | JSON Pointer into the store, or into component state when `of` is set |
+| `of` | Component ID that `state` refers to |
+| `equals` | Expected value at `state` |
+| `ref` | Element to check, as a ref or query |
+| `value`, `checked` | Expected value or checked state of the `ref` element |
+| `role`, `count` | Number of elements with this role. At least one without `count` |
+| `not` | Invert the whole check |
+| `timeout` | Milliseconds to keep trying. Default 1000, maximum 4000 |
+
+---
+
+## AssertResult {#assertresult}
+
+```ts
+interface AssertResult {
+  pass: boolean
+  detail?: string
+}
+```
+
+`detail` says what was found instead when the check fails.
+
+---
+
+## VioError {#vioerror}
+
+The error class for component and rendering failures. It's exported as a value, so you can use `instanceof`.
+
+```ts
+class VioError extends Error {
+  code: string
+  componentId?: string
+}
+```
+
+See: [Errors and Safety](/guide/errors-and-safety#finding-errors)
 
 ---
 

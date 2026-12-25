@@ -20,6 +20,7 @@ export default defineConfig({
           text: 'Introduction',
           items: [
             { text: 'Getting Started', link: '/guide/getting-started' },
+            { text: 'Upgrading to 3.0', link: '/guide/upgrading' },
           ],
         },
         {
@@ -32,6 +33,14 @@ export default defineConfig({
             { text: 'HTTP Client', link: '/guide/http-client' },
             { text: 'Forms', link: '/guide/forms' },
             { text: 'Batch Operations', link: '/guide/batch-operations' },
+            { text: 'Errors and Safety', link: '/guide/errors-and-safety' },
+          ],
+        },
+        {
+          text: 'AI Agents',
+          items: [
+            { text: 'Agent API', link: '/guide/agent-api' },
+            { text: 'Generated UI', link: '/guide/generated-ui' },
           ],
         },
       ],
@@ -46,6 +55,7 @@ export default defineConfig({
             { text: 'EventBus', link: '/api/event-bus' },
             { text: 'HttpClient', link: '/api/http-client' },
             { text: 'Forms', link: '/api/forms' },
+            { text: 'Spec', link: '/api/spec' },
             { text: 'Types', link: '/api/types' },
           ],
         },
@@ -57,6 +67,7 @@ export default defineConfig({
             { text: 'Overview', link: '/devtools/overview' },
             { text: 'Setup', link: '/devtools/setup' },
             { text: 'MCP Tools Reference', link: '/devtools/mcp-tools' },
+            { text: 'CLI', link: '/devtools/cli' },
           ],
         },
       ],

@@ -147,11 +147,13 @@ client.interceptors.response.use((response) => {
 A typical pattern is fetching data inside the `onMount` lifecycle hook:
 
 ```typescript
-import { HttpClient } from '@elicondigital/vio'
+import { defineComponent, HttpClient } from '@elicondigital/vio'
 
 const api = new HttpClient({ baseURL: 'https://api.example.com' })
 
-const UserList = {
+interface User { id: number; name: string }
+
+const UserList = defineComponent({
   name: 'UserList',
   state: { users: [], loading: true, error: null },
 
@@ -170,19 +172,21 @@ const UserList = {
       return { tag: 'p', children: ['Loading...'] }
     }
     if (state.error) {
-      return { tag: 'p', props: { class: 'error' }, children: [state.error] }
+      return { tag: 'p', props: { class: 'error' }, children: [String(state.error)] }
     }
     return {
       tag: 'ul',
-      children: state.users.map((user) => ({
+      children: (state.users as User[]).map((user) => ({
         tag: 'li',
         key: user.id,
         children: [user.name]
       }))
     }
   }
-}
+})
 ```
+
+If the component is removed before the request finishes, its `ctx.setState()` call does nothing, so you don't need to guard against it.
 
 ## Error Handling
 

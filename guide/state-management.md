@@ -12,14 +12,14 @@ import { defineComponent } from '@elicondigital/vio'
 const Counter = defineComponent({
   name: 'Counter',
   state: { count: 0 },
-  render(state) {
+  render(state, ctx) {
     return {
       tag: 'div',
       children: [
         { tag: 'p', children: [`Count: ${state.count}`] },
         {
           tag: 'button',
-          props: { onClick: () => {} },
+          props: { onClick: () => ctx.setState({ count: (state.count as number) + 1 }) },
           children: ['Increment']
         }
       ]
@@ -61,20 +61,22 @@ const app = createApp({ root: '#app', routes: [{ path: '/', component: Counter }
 app.mount()
 
 // Update by instance ID
-app.setState('Counter-1', { count: 10 })
+app.setState('Counter', { count: 10 })
 ```
+
+This throws `E_NO_INSTANCE` if no mounted component has that ID. See [Component IDs](./components#component-ids).
 
 ### How setState Triggers Re-renders
 
 When `setState` is called, Vio follows this cycle:
 
-1. The previous state is captured as a snapshot
-2. The new state is created by merging: `{ ...currentState, ...partial }`
-3. A `state:change` event is emitted on the event bus
-4. The component's `render` function is called with the new state
-5. The new virtual tree is **diffed** against the previous tree
-6. Only the changed patches are applied to the real DOM
-7. The `onUpdate` lifecycle hook is called with the previous state
+1. The new state is created by merging: `{ ...currentState, ...partial }`
+2. A `state:change` event is emitted on the event bus
+3. The component's `render` function runs with the new state
+4. Vio compares the new tree with the previous one and updates only the DOM nodes that changed
+5. The `onUpdate` hook runs with the previous state
+
+Rendering is synchronous, so the page is up to date when `setState` returns.
 
 ```typescript
 const Timer = defineComponent({
@@ -102,7 +104,7 @@ const Timer = defineComponent({
 ```
 
 ::: tip
-The diff/patch cycle means Vio only touches the DOM nodes that actually changed. You never need to worry about optimizing re-renders — return your full tree every time and let the diffing engine handle the rest.
+Return the full tree every time. Vio works out what changed. If you call `setState` inside `onUpdate`, check that something changed first, or Vio stops with `E_UPDATE_LOOP`.
 :::
 
 ## Global Store
@@ -157,7 +159,7 @@ Every action is a function that receives the current state and an optional paylo
 ```
 
 ::: warning
-Actions must **never** mutate the state object directly. Always spread or create a new object. Vio replaces the entire state with whatever your action returns.
+Actions must **never** change the state object directly. Store state is frozen, so an action that tries throws `E_MUTATION`. Vio replaces the entire state with whatever your action returns, so spread the old state to keep the other fields.
 :::
 
 ```typescript
@@ -174,15 +176,23 @@ const actions = {
 // WRONG — mutates state in place
 const badActions = {
   increment(state) {
-    state.count = (state.count as number) + 1  // mutation!
-    return state  // same reference
+    state.count = (state.count as number) + 1  // throws E_MUTATION
+    return state
   }
 }
 ```
 
+If existing code depends on changing state in place, set `freeze: false` next to `state` and `actions` while you fix it.
+
 ### Dispatching Actions
 
-Use `app.dispatch()` to trigger a store action:
+In a component, use `ctx.dispatch()`:
+
+```typescript
+{ tag: 'button', props: { onClick: () => ctx.dispatch('setTheme', 'light') }, children: ['Light'] }
+```
+
+Elsewhere, use `app.dispatch()`:
 
 ```typescript
 app.dispatch('setUser', { id: 1, name: 'Alice' })
@@ -200,19 +210,17 @@ app.dispatch('unknownAction')
 
 ### Accessing Store State in Render
 
-Component `render` functions receive local state as the first argument and the global store state as the second:
+Read the store from `ctx.store`:
 
 ```typescript
 const Header = defineComponent({
   name: 'Header',
-  state: {},
-  render(state, storeState) {
-    const user = storeState?.user as { name: string } | null
-    const theme = storeState?.theme as string
+  render(_state, ctx) {
+    const user = ctx.store.user as { name: string } | null
 
     return {
       tag: 'header',
-      props: { class: `header ${theme}` },
+      props: { class: ['header', String(ctx.store.theme)] },
       children: [
         { tag: 'span', children: [user ? `Hello, ${user.name}` : 'Guest'] }
       ]
@@ -222,18 +230,33 @@ const Header = defineComponent({
 ```
 
 ::: tip
-When the global store changes, **all mounted components automatically re-render**. The renderer listens for `store:change` events and triggers a diff/patch cycle on every component instance.
+When the store changes, all mounted components render again. You don't need to subscribe.
 :::
+
+### Describing Actions for Agents
+
+Add `meta` to tell AI agents what your actions do, and which ones need the user's approval:
+
+```typescript
+const store = {
+  state: { notifications: [] },
+  actions: { /* ... */ },
+  meta: {
+    addNotification: { params: '{text:string}', doc: 'Show a notification' },
+    clearNotifications: { doc: 'Remove all notifications', confirm: true }
+  }
+}
+```
+
+See [Agent API](./agent-api#describing-store-actions).
 
 ### Store Subscriptions
 
 You can subscribe to store changes directly for side effects like logging, persistence, or analytics:
 
 ```typescript
-const store = app // after creating the app
-
 // Subscribe returns an unsubscribe function
-const unsubscribe = store.on('store:change', (event) => {
+const unsubscribe = app.on('store:change', (event) => {
   console.log('Action:', event.payload.action)
   console.log('Previous state:', event.payload.prev)
   console.log('New state:', event.payload.next)
@@ -261,16 +284,16 @@ console.log(currentState.user)
 console.log(currentState.theme)
 ```
 
-This returns a copy of the state, so modifying the returned object has no effect on the store.
+This returns a copy, so assigning to its fields has no effect on the store. Nested values are frozen.
 
 ## Local State vs Global Store
 
 | Concern | Local State | Global Store |
 |---------|-------------|--------------|
 | Scope | Single component instance | Entire application |
-| Access | `render(state)` | `render(state, storeState)` |
-| Update | `ctx.setState({ ... })` | `app.dispatch('action', payload)` |
-| Triggers re-render of | That component only | All mounted components |
+| Access | `state` in `render` | `ctx.store` |
+| Update | `ctx.setState({ ... })` | `ctx.dispatch('action', payload)` |
+| Triggers re-render of | That component and those inside it | All mounted components |
 | Use for | UI state, form inputs, toggles | Auth, settings, shared data |
 
 ::: tip When to use which
@@ -284,71 +307,64 @@ Here is a full example combining local and global state:
 ```typescript
 import { createApp, defineComponent } from '@elicondigital/vio'
 
-// Global store for todos
+interface Todo { id: number; text: string; done: boolean }
+
+let nextId = 1
+
 const store = {
-  state: {
-    todos: [],
-    filter: 'all'
-  },
+  state: { todos: [], filter: 'all' },
   actions: {
-    addTodo(state, text) {
-      const todos = state.todos as any[]
-      return {
-        ...state,
-        todos: [...todos, { id: Date.now(), text, done: false }]
-      }
-    },
-    toggleTodo(state, id) {
-      const todos = (state.todos as any[]).map(t =>
-        t.id === id ? { ...t, done: !t.done } : t
-      )
-      return { ...state, todos }
-    },
-    setFilter(state, filter) {
-      return { ...state, filter }
-    }
+    addTodo: (state: Record<string, unknown>, text: unknown) => ({
+      ...state,
+      todos: [...(state.todos as Todo[]), { id: nextId++, text: String(text), done: false }]
+    }),
+    toggleTodo: (state: Record<string, unknown>, id: unknown) => ({
+      ...state,
+      todos: (state.todos as Todo[]).map(t => t.id === id ? { ...t, done: !t.done } : t)
+    }),
+    setFilter: (state: Record<string, unknown>, filter: unknown) => ({ ...state, filter })
   }
 }
 
-// Component with local state for input field
 const TodoApp = defineComponent({
   name: 'TodoApp',
-  state: { inputText: '' },  // local state
-  render(state, storeState) {
-    const todos = storeState?.todos as any[] ?? []
-    const filter = storeState?.filter as string ?? 'all'
-
-    const filtered = todos.filter(t => {
-      if (filter === 'done') return t.done
-      if (filter === 'active') return !t.done
-      return true
-    })
+  state: { draft: '' },  // local: only this component needs it
+  render(state, ctx) {
+    const filter = ctx.store.filter
+    const todos = (ctx.store.todos as Todo[]).filter(t =>
+      filter === 'done' ? t.done : filter === 'active' ? !t.done : true
+    )
 
     return {
       tag: 'div',
       children: [
         { tag: 'h1', children: ['Todo List'] },
         {
-          tag: 'div',
-          children: [
-            {
-              tag: 'input',
-              props: {
-                type: 'text',
-                value: state.inputText,
-                placeholder: 'Add a todo...'
-              }
-            },
-            { tag: 'button', children: ['Add'] }
-          ]
+          tag: 'input',
+          props: {
+            value: state.draft,
+            placeholder: 'Add a todo...',
+            onInput: (e: Event) => ctx.setState({ draft: (e.target as HTMLInputElement).value })
+          }
+        },
+        {
+          tag: 'button',
+          props: {
+            onClick: () => {
+              ctx.dispatch('addTodo', state.draft)
+              ctx.setState({ draft: '' })
+            }
+          },
+          children: ['Add']
         },
         {
           tag: 'ul',
-          children: filtered.map(todo => ({
+          children: todos.map(todo => ({
             tag: 'li',
             key: todo.id,
             props: {
-              style: { textDecoration: todo.done ? 'line-through' : 'none' }
+              style: { textDecoration: todo.done ? 'line-through' : 'none' },
+              onClick: () => ctx.dispatch('toggleTodo', todo.id)
             },
             children: [todo.text]
           }))
@@ -366,9 +382,9 @@ const app = createApp({
 
 app.mount()
 
-// Dispatch store actions from anywhere
+// Store actions also work from outside components
 app.dispatch('addTodo', 'Read the Vio docs')
 app.dispatch('addTodo', 'Build something')
-app.dispatch('toggleTodo', app.getStore().todos[0].id)
+app.dispatch('toggleTodo', 1)
 app.dispatch('setFilter', 'active')
 ```
