@@ -62,7 +62,7 @@ export default defineConfig({
       ],
     },
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/atr0t0s/vio' },
+      { icon: 'github', link: 'https://github.com/elicondigital/vio' },
     ],
     search: {
       provider: 'local',

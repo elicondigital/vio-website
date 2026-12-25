@@ -10,7 +10,7 @@ hero:
       link: /guide/getting-started
     - theme: alt
       text: View on GitHub
-      link: https://github.com/atr0t0s/vio
+      link: https://github.com/elicondigital/vio
 features:
   - icon: "{ }"
     title: JSON-to-DOM
